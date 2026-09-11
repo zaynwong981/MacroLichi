@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Single-user local server. Runtime data and credentials are never static files."""
+import argparse
+import csv
+import io
+import json
+import secrets
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+from macro.service import Service, markdown
+
+ROOT = Path(__file__).resolve().parent
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+}
+
+
+def handler_for(service, port):
+    token = secrets.token_urlsafe(32)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def send(self, status, body, typ="application/json; charset=utf-8", extra=None):
+            if not isinstance(body, bytes):
+                body = json.dumps(body, ensure_ascii=False).encode()
+            self.send_response(status)
+            headers = {
+                "Content-Type": typ,
+                "Content-Length": str(len(body)),
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+            }
+            headers.update(extra or {})
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def allowed(self, write=False):
+            hosts = {"127.0.0.1:" + str(port), "localhost:" + str(port)}
+            if self.headers.get("Host") not in hosts:
+                return False
+            origin = self.headers.get("Origin")
+            if origin and origin not in {"http://" + h for h in hosts}:
+                return False
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                return False
+            return not write or secrets.compare_digest(
+                self.headers.get("X-Macro-Token", ""), token
+            )
+
+        def do_GET(self):
+            if not self.allowed():
+                return self.send(403, {"error": "仅允许本机同源访问"})
+            url = urlparse(self.path)
+            q = parse_qs(url.query)
+            if url.path in STATIC:
+                name, typ = STATIC[url.path]
+                return self.send(200, (ROOT / "web" / name).read_bytes(), typ)
+            if url.path == "/api/state":
+                return self.send(200, dict(service.state(), csrf=token))
+            if url.path in ["/api/report", "/api/export"]:
+                r = service.store.report(q.get("id", [None])[0])
+                if not r:
+                    return self.send(404, {"error": "报告不存在"})
+                if url.path == "/api/export":
+                    return self.send(
+                        200,
+                        markdown(r).encode(),
+                        "text/markdown; charset=utf-8",
+                        {
+                            "Content-Disposition": 'attachment; filename="macro-weekly-'
+                            + r["id"]
+                            + '.md"'
+                        },
+                    )
+                return self.send(200, r)
+            if url.path == "/api/versions":
+                return self.send(
+                    200, service.store.events().get(q.get("id", [""])[0], [])
+                )
+            if url.path == "/api/example":
+                name = (
+                    "import-events.json"
+                    if q.get("type", ["events"])[0] == "events"
+                    else "import-prices.csv"
+                )
+                return self.send(
+                    200,
+                    (ROOT / "examples" / name).read_bytes(),
+                    "text/plain; charset=utf-8",
+                    {"Content-Disposition": 'attachment; filename="' + name + '"'},
+                )
+            return self.send(404, {"error": "路径不存在"})
+
+        def do_POST(self):
+            if not self.allowed(True):
+                return self.send(403, {"error": "页面已过期或请求来源无效，请刷新页面"})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 2_000_000:
+                    raise ValueError("请求需小于 2 MB")
+                if self.headers.get_content_type() != "application/json":
+                    raise ValueError("仅接受 JSON 请求")
+                body = json.loads(self.rfile.read(size))
+                if not isinstance(body, dict):
+                    raise ValueError("请求必须为对象")
+                route = urlparse(self.path).path
+                if route == "/api/generate":
+                    result = service.start(body)
+                elif route == "/api/profile":
+                    result = service.save_profile(body)
+                elif route == "/api/watch":
+                    result = service.watch(body)
+                elif route == "/api/feedback":
+                    result = service.feedback(body)
+                elif route == "/api/import":
+                    if isinstance(body.get("csv"), str):
+                        rows = list(csv.DictReader(io.StringIO(body["csv"])))
+                        for row in rows:
+                            for k, v in list(row.items()):
+                                if v == "":
+                                    row[k] = None
+                                elif k in [
+                                    "close",
+                                    "actual",
+                                    "amount",
+                                    "rate",
+                                    "maturity",
+                                ]:
+                                    row[k] = float(v)
+                                elif k in [
+                                    "factors",
+                                    "forecast",
+                                    "conflicting_sources",
+                                ]:
+                                    row[k] = json.loads(v)
+                        body["rows"] = rows
+                    result = service.import_data(body)
+                else:
+                    return self.send(404, {"error": "路径不存在"})
+                self.send(200, result)
+            except (ValueError, KeyError, TypeError, AttributeError) as e:
+                self.send(400, {"error": str(e)[:300]})
+            except Exception:
+                self.send(500, {"error": "本地服务异常；已保存的报告不受影响"})
+
+    return Handler
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    args = ap.parse_args()
+    service = Service(ROOT)
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", args.port), handler_for(service, args.port)
+    )
+    print("MacroEventAgent: http://127.0.0.1:" + str(args.port), flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

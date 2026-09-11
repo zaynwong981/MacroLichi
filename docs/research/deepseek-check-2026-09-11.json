@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "requested_model": "deepseek-v4-flash",
+  "returned_model": "deepseek-flash",
+  "usage": {
+    "prompt_tokens": 38,
+    "completion_tokens": 5,
+    "total_tokens": 43,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 38
+  }
+}

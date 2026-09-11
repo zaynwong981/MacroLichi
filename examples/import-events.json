@@ -1,0 +1,21 @@
+[
+  {
+    "id": "import-example-nbs",
+    "title": "中国国民经济运行情况",
+    "country": "CN",
+    "kind": "calendar",
+    "scheduled_at": "2026-09-15T10:00:00+08:00",
+    "date": "2026-09-15",
+    "precision": "minute",
+    "source_url": "https://www.stats.gov.cn/sj/fbrc/bnxxfb/",
+    "source_name": "国家统计局",
+    "quote": "此记录演示人工导入结构；用真实来源材料替换后使用。",
+    "known_at": "2026-09-09T12:00:00+08:00",
+    "factors": [
+      "中国需求",
+      "中国利率"
+    ],
+    "fact_status": "合成字段演示，不作真实发布依据",
+    "reference": "待公布稿确认"
+  }
+]

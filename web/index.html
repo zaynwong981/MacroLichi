@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>宏观周报 · MacroEventAgent</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="宏观周报首页"
+          ><span class="brandmark">M<span>↗</span></span
+          ><span>宏观周报<small>MACRO EVENT AGENT</small></span></a
+        >
+        <div class="navlabel">个人研究工作台</div>
+        <nav aria-label="主导航">
+          <button
+            class="nav active"
+            data-view="report"
+            aria-label="本期周报"
+            title="本期周报"
+          >
+            ◫ <span>本期周报</span></button
+          ><button
+            class="nav"
+            data-view="assets"
+            aria-label="关注资产"
+            title="关注资产"
+          >
+            ◎ <span>关注资产</span></button
+          ><button
+            class="nav"
+            data-view="watches"
+            aria-label="观察任务"
+            title="观察任务"
+          >
+            ◷ <span>观察任务</span><span id="watchcount"></span></button
+          ><button
+            class="nav"
+            data-view="history"
+            aria-label="历史与复盘"
+            title="历史与复盘"
+          >
+            ▤ <span>历史与复盘</span></button
+          ><button
+            class="nav"
+            data-view="sources"
+            aria-label="数据与导入"
+            title="数据与导入"
+          >
+            ⌁ <span>数据与导入</span>
+          </button>
+        </nav>
+        <div class="sidebar-bottom">
+          <span class="status-dot"></span> 本地个人空间<small
+            >DeepSeek · Tushare + 官方来源<br />v0.1 · 研究 Demo</small
+          >
+        </div>
+      </aside>
+      <div class="workspace">
+        <header class="topbar">
+          <span
+            >研究工作台 <span class="slash">/</span>
+            <strong id="breadcrumb">本期周报</strong></span
+          ><span class="localbadge">◉ 仅本机存储</span>
+        </header>
+        <main id="main" tabindex="-1"><p>正在读取本地报告…</p></main>
+        <footer>
+          条件分析供研究参考 · 数据覆盖有限，市场变化不代表单一事件的因果结果
+        </footer>
+      </div>
+    </div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <dialog id="detail" aria-labelledby="detail-title">
+      <div id="detail-body"></div>
+    </dialog>
+  </body>
+</html>

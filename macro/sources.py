@@ -1,0 +1,744 @@
+"""Bounded public-source adapters and HTTPS provider clients."""
+
+import concurrent.futures
+import json
+import os
+import re
+import time
+import threading
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+from urllib.parse import urljoin, urlparse
+from zoneinfo import ZoneInfo
+from bs4 import BeautifulSoup
+from .core import CN, dt, now, digest, sanitize_event, validate_price
+
+ROOT = Path(__file__).resolve().parents[1]
+ALLOWED = {
+    "www.federalreserve.gov",
+    "www.stats.gov.cn",
+    "www.bea.gov",
+    "www.bls.gov",
+    "www.pbc.gov.cn",
+    "www.chinamoney.com.cn",
+    "api.tushare.pro",
+    "api.deepseek.com",
+    "query1.finance.yahoo.com",
+}
+FED = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+NBS = "https://www.stats.gov.cn/sj/fbrc/bnxxfb/"
+BEA = "https://www.bea.gov/news/schedule"
+BLS = "https://www.bls.gov/schedule/news_release/bls.ics"
+PBOC = "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/index.html"
+H10 = "https://www.federalreserve.gov/releases/h10/hist/dat00_ch.htm"
+MONTHS = {
+    name: i
+    for i, name in enumerate(
+        [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ],
+        1,
+    )
+}
+_HK_LOCK = threading.Lock()
+_HK_RETRY_AFTER = 0
+
+
+class SourceError(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def secret(name):
+    if os.environ.get(name):
+        return os.environ[name]
+    p = ROOT / ".env.local"
+    if p.is_symlink():
+        raise SourceError("密钥配置不能为符号链接")
+    if p.exists():
+        for line in p.read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                if k.strip() == name:
+                    return v.strip().strip("\"'")
+    return ""
+
+
+def request(url, payload=None, headers=None, timeout=18):
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in ALLOWED
+        or parsed.username
+        or parsed.password
+        or parsed.port not in (None, 443)
+    ):
+        raise SourceError("来源地址不在允许列表")
+    h = {"User-Agent": "Mozilla/5.0 MacroEventAgent/0.1"}
+    h.update(headers or {})
+    if payload is not None:
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers=h,
+    )
+    try:
+        with urllib.request.build_opener(NoRedirect).open(
+            req, timeout=timeout
+        ) as response:
+            raw = response.read(8_000_001)
+        if len(raw) > 8_000_000:
+            raise SourceError("响应过大")
+        return raw.decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        raise SourceError("HTTP " + str(e.code)) from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise SourceError("网络超时或连接失败") from None
+
+
+def soup(url):
+    return BeautifulSoup(request(url), "html.parser")
+
+
+def clean(text):
+    return BeautifulSoup(str(text or ""), "html.parser").get_text(" ", strip=True)
+
+
+def tus(api, params, fields):
+    token = secret("TUSHARE_TOKEN")
+    if not token:
+        raise SourceError("未配置 Tushare Token")
+    x = json.loads(
+        request(
+            "https://api.tushare.pro",
+            {"api_name": api, "params": params, "fields": fields, "token": token},
+        )
+    )
+    if x.get("code") != 0:
+        msg = str(x.get("msg", ""))
+        if "频率" in msg or "频次" in msg:
+            raise SourceError(
+                "Tushare " + api + " 限频（港股接口当前每小时一次）"
+                if api == "hk_daily"
+                else "Tushare " + api + " 限频"
+            )
+        raise SourceError(
+            "Tushare 权限或请求额度不足（40203）"
+            if x.get("code") == 40203
+            else (
+                "Tushare 权限不足"
+                if "权限" in msg
+                else "Tushare 接口错误 " + str(x.get("code"))
+            )
+        )
+    d = x.get("data") or {}
+    return [dict(zip(d.get("fields", []), r)) for r in d.get("items", [])]
+
+
+def base(id, title, country, url, source, quote, factors, **kw):
+    return sanitize_event(
+        dict(
+            id=id,
+            title=title,
+            country=country,
+            source_url=url,
+            source_name=source,
+            quote=quote[:12000],
+            factors=factors,
+            known_at=now(),
+            fact_status="单一来源",
+            **kw,
+        )
+    )
+
+
+def fed_events():
+    s = soup(FED)
+    out = []
+    for panel in s.select(".panel"):
+        head = panel.select_one(".panel-heading")
+        year = re.search(
+            r"(20\d{2}) FOMC Meetings", head.get_text(" ", strip=True) if head else ""
+        )
+        if not year:
+            continue
+        for row in panel.select(".fomc-meeting"):
+            m = row.select_one(".fomc-meeting__month")
+            d = row.select_one(".fomc-meeting__date")
+            if not m or not d:
+                continue
+            month = MONTHS.get(m.get_text(strip=True))
+            nums = re.findall(r"\d+", d.get_text())
+            if not month or not nums:
+                continue
+            date = f"{int(year[1]):04}-{month:02}-{int(nums[-1]):02}"
+            out.append(
+                base(
+                    "fed-fomc-" + date,
+                    "美联储 FOMC 会议",
+                    "US",
+                    FED,
+                    "Federal Reserve",
+                    row.get_text(" ", strip=True),
+                    ["美元利率", "人民币汇率", "风险偏好"],
+                    date=date,
+                    start_date=f"{int(year[1]):04}-{month:02}-{int(nums[0]):02}",
+                    kind="calendar",
+                    precision="date",
+                    reference=date[:7],
+                    timing_status="官方暂定；声明/发布会时刻另行确认",
+                )
+            )
+    if not out:
+        raise SourceError("日历结构变化，未解析到会期")
+    return out
+
+
+def table_grid(table):
+    grid = []
+    pending = {}
+    for ri, tr in enumerate(table.find_all("tr")):
+        cells = {k: v[0] for k, v in pending.items()}
+        pending = {k: (v[0], v[1] - 1) for k, v in pending.items() if v[1] > 1}
+        col = 0
+        for td in tr.find_all(["td", "th"], recursive=False):
+            while col in cells:
+                col += 1
+            value = td.get_text(" ", strip=True)
+            width = int(td.get("colspan", 1))
+            height = int(td.get("rowspan", 1))
+            for offset in range(width):
+                cells[col + offset] = value
+                if height > 1:
+                    pending[col + offset] = (value, height - 1)
+            col += width
+        grid.append([cells.get(i, "") for i in range(max(cells, default=-1) + 1)])
+    return grid
+
+
+def nbs_events():
+    s = soup(NBS)
+    out = []
+    year = re.search(r"(20\d{2})年国家统计局主要统计信息发布日程", s.get_text())
+    if not year:
+        raise SourceError("无法确认统计局日历年份")
+    titles = {
+        "国民经济运行情况": "activity",
+        "采购经理指数月度报告": "pmi",
+        "居民消费价格指数月度报告": "cpi",
+        "工业生产者价格指数月度报告": "ppi",
+    }
+    for table in s.find_all("table"):
+        grid = table_grid(table)
+        for i, row in enumerate(grid):
+            if len(row) < 14 or row[1] not in titles:
+                continue
+            title = row[1]
+            for month in range(1, 13):
+                text = row[month + 1]
+                days = re.findall(r"(\d{1,2})/[一二三四五六日天]", text)
+                # Footnote-dependent multi-date cells remain explicitly unresolved.
+                if len(days) != 1 or "注" in text:
+                    continue
+                date = f"{int(year[1]):04}-{month:02}-{int(days[0]):02}"
+                nextcell = (
+                    grid[i + 1][month + 1]
+                    if i + 1 < len(grid) and len(grid[i + 1]) >= 14
+                    else ""
+                )
+                timing = re.fullmatch(r"(\d{1,2}:\d{2})", nextcell)
+                kwargs = {
+                    "date": date,
+                    "kind": "calendar",
+                    "reference": "统计期以当期公告为准",
+                    "precision": "minute" if timing else "date",
+                }
+                if timing:
+                    kwargs["scheduled_at"] = (
+                        date + "T" + timing[1].zfill(5) + ":00+08:00"
+                    )
+                out.append(
+                    base(
+                        f"nbs-{titles[title]}-{date}",
+                        title,
+                        "CN",
+                        NBS,
+                        "国家统计局",
+                        f'{year[1]}年发布日程：{title}，{month}月{text}，{nextcell if timing else "具体时刻待确认"}',
+                        ["中国需求", "中国利率"],
+                        **kwargs,
+                    )
+                )
+    if not out:
+        raise SourceError("统计局日程结构变化")
+    grouped = {}
+    rest = []
+    for e in out:
+        if e["id"].startswith(("nbs-cpi-", "nbs-ppi-")):
+            grouped.setdefault(e["date"], []).append(e)
+        else:
+            rest.append(e)
+    for date, items in grouped.items():
+        parent = next(
+            (e for e in items if e["id"].startswith("nbs-cpi-")), items[0]
+        ).copy()
+        if len(items) > 1:
+            parent["title"] = "中国 CPI / PPI 发布"
+            parent["components"] = [
+                {"id": e["id"], "title": e["title"], "quote": e["quote"]} for e in items
+            ]
+            parent["quote"] = "；".join(e["quote"] for e in items)
+        rest.append(parent)
+    return rest
+
+
+def bea_events():
+    s = soup(BEA)
+    out = []
+    year = dt(now()).astimezone(CN).year
+    for tr in s.select("table tr"):
+        text = tr.get_text(" ", strip=True)
+        if not re.search(r"GDP|Personal Income and Outlays", text):
+            continue
+        m = re.search(
+            r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d+)\s+(\d+:\d+)\s+(AM|PM)",
+            text,
+        )
+        if not m:
+            continue
+        when = datetime.strptime(
+            f"{year} {m[1]} {m[2]} {m[3]} {m[4]}", "%Y %B %d %I:%M %p"
+        ).replace(tzinfo=ZoneInfo("America/New_York"))
+        title = (
+            "美国个人收入与支出（含 PCE）"
+            if "Personal Income" in text
+            else "美国 GDP 发布"
+        )
+        out.append(
+            base(
+                "bea-" + digest(title + when.isoformat()),
+                title,
+                "US",
+                BEA,
+                "BEA",
+                text,
+                ["美元利率", "风险偏好"],
+                date=when.date().isoformat(),
+                scheduled_at=when.isoformat(),
+                kind="calendar",
+                reference=text,
+            )
+        )
+    if not out:
+        raise SourceError("未解析到 BEA 日程")
+    return out
+
+
+def bls_events():
+    text = request(BLS)
+    out = []
+    for block in text.split("BEGIN:VEVENT")[1:]:
+        title = re.search(r"SUMMARY:(.+)", block)
+        start = re.search(r"DTSTART(?:;TZID=([^:\r\n]+))?:(\d{8}T\d{6}Z?)", block)
+        if (
+            not title
+            or not start
+            or not re.search("Consumer Price|Employment Situation", title[1], re.I)
+        ):
+            continue
+        value = start[2]
+        t = datetime.strptime(value.rstrip("Z"), "%Y%m%dT%H%M%S").replace(
+            tzinfo=ZoneInfo(
+                "UTC" if value.endswith("Z") else (start[1] or "America/New_York")
+            )
+        )
+        out.append(
+            base(
+                "bls-" + digest(title[1] + value),
+                title[1].strip(),
+                "US",
+                BLS,
+                "BLS",
+                title[1].strip() + " " + value,
+                ["美元利率", "人民币汇率"],
+                date=t.date().isoformat(),
+                scheduled_at=t.isoformat(),
+                kind="calendar",
+                reference="以发布稿统计期为准",
+            )
+        )
+    if not out:
+        raise SourceError("未解析到 BLS CPI/就业日程")
+    return out
+
+
+def pboc_events():
+    s = soup(PBOC)
+    links = []
+    out = []
+    for a in s.select("a[href]"):
+        if "公开市场业务交易公告" in a.get_text() and re.search(
+            r"第\d+号", a.get_text()
+        ):
+            url = urljoin(PBOC, a["href"])
+            if url not in links:
+                links.append(url)
+    for url in links[:2]:
+        text = soup(url).get_text(" ", strip=True)
+        m = re.search(r"(20\d{2}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})", text)
+        if not m:
+            continue
+        section = re.search(r"(根据公开市场|为保持|为维护)", text)
+        quote = (
+            text[section.start() : section.start() + 1700] if section else text[-2500:]
+        )
+        out.append(
+            base(
+                "pboc-omo-" + m[1],
+                "央行公开市场操作",
+                "CN",
+                url,
+                "中国人民银行",
+                quote,
+                ["中国利率"],
+                date=m[1],
+                released_at=m[1] + "T" + m[2] + "+08:00",
+                kind="policy",
+                rate=None,
+                maturity=None,
+                amount=0 if "操作量为零" in quote else None,
+                reference=m[1],
+            )
+        )
+    if not out:
+        raise SourceError("未读取到当期央行公告")
+    return out
+
+
+KEYWORDS = re.compile(
+    r"央行|逆回购|MLF|LPR|美联储|CPI|PCE|非农|降准|人民币.*汇率|货币政策", re.I
+)
+
+
+def corpus_events(api):
+    end = dt(now()).astimezone(CN)
+    yesterday = (end - timedelta(days=1)).date().strftime("%Y%m%d")
+    if api == "npr":
+        params = {
+            "start_date": (end - timedelta(days=7)).strftime("%Y-%m-%d 00:00:00"),
+            "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        fields = "pubtime,title,url,content_html,pcode,puborg,ptype"
+        doc = "406"
+    elif api == "news":
+        params = {
+            "src": "cls",
+            "start_date": (end - timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S"),
+            "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        fields = "datetime,title,content"
+        doc = "143"
+    elif api == "major_news":
+        params = {
+            "src": "新浪财经",
+            "start_date": (end - timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S"),
+            "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        fields = "title,content,pub_time,src"
+        doc = "195"
+    else:
+        params = {"date": yesterday}
+        fields = "date,title,content"
+        doc = "154"
+    rows = tus(api, params, fields)
+    out = []
+    for r in rows:
+        title = str(r.get("title") or "无标题")
+        body = clean(r.get("content_html") or r.get("content"))
+        combined = title + " " + body
+        if not KEYWORDS.search(combined):
+            continue
+        published = str(
+            r.get("pubtime") or r.get("datetime") or r.get("pub_time") or ""
+        )
+        kwargs = {"kind": "news", "reference": "以原发布材料为准"}
+        if published:
+            try:
+                t = datetime.fromisoformat(published).replace(tzinfo=CN)
+                kwargs.update(date=t.date().isoformat(), released_at=t.isoformat())
+            except ValueError:
+                continue
+        else:
+            try:
+                kwargs.update(
+                    date=datetime.strptime(str(r["date"]), "%Y%m%d").date().isoformat(),
+                    precision="date",
+                )
+            except (KeyError, ValueError):
+                continue
+        original = r.get("url")
+        source_url = (
+            original.replace("http://", "https://", 1)
+            if isinstance(original, str)
+            and original.startswith(("http://", "https://"))
+            else "https://tushare.pro/document/2?doc_id=" + doc
+        )
+        if not original:
+            kwargs["source_note"] = (
+                "供应商未返回原文链接；链接为接口说明，引用来自本地保存的 API 摘录"
+            )
+        factors = (
+            ["美元利率", "人民币汇率"]
+            if re.search("美联储|非农|PCE", combined, re.I)
+            else ["中国利率", "中国需求"]
+        )
+        out.append(
+            base(
+                api + "-" + digest(title + str(kwargs.get("date"))),
+                title,
+                "US" if "美联储" in combined else "CN",
+                source_url,
+                "Tushare · " + api,
+                body[:2200] or title,
+                factors,
+                **kwargs,
+            )
+        )
+    return out[:12]
+
+
+def fx_data():
+    s = soup(H10)
+    rows = []
+    for tr in s.select("tr"):
+        values = [c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"])]
+        if len(values) < 2:
+            continue
+        date = None
+        for fmt in ["%d-%b-%y", "%Y-%m-%d", "%d-%b-%Y"]:
+            try:
+                date = datetime.strptime(values[0], fmt).date().isoformat()
+                break
+            except ValueError:
+                pass
+        if date:
+            try:
+                value = float(values[1])
+            except ValueError:
+                continue
+            if value > 0:
+                rows.append({"date": date, "value": value})
+    if not rows:
+        raise SourceError("H.10 历史表结构待适配")
+    rows = sorted({r["date"]: r for r in rows}.values(), key=lambda r: r["date"])
+    return {
+        "pair": "USD/CNY",
+        "source_url": H10,
+        "source_name": "Federal Reserve H.10",
+        "quote_type": "H.10 日观测 / 延迟发布",
+        "fetched_at": now(),
+        "series": rows[-61:],
+        "note": "不是 CNH，也不是人民币中间价；今日读取不代表今日报价。",
+    }
+
+
+def yahoo_prices(asset):
+    from urllib.parse import quote
+
+    end = dt(now()).astimezone(CN)
+    out = []
+    symbol = (
+        (str(int(asset["id"].split(".")[0])).zfill(4) + ".HK")
+        if asset["market"] == "HK"
+        else asset["id"]
+    )
+    # Public supplementary source, explicitly identified; never claim Tushare authorization.
+    from urllib.parse import quote
+
+    url = (
+        "https://query1.finance.yahoo.com/v8/finance/chart/"
+        + quote(symbol, safe="")
+        + "?range=6mo&interval=1d&events=div%2Csplits"
+    )
+    x = json.loads(request(url))["chart"]["result"][0]
+    q = x["indicators"]["quote"][0]
+    adjusted = (x["indicators"].get("adjclose") or [{}])[0].get("adjclose", [])
+    tz = ZoneInfo(x["meta"].get("exchangeTimezoneName", "America/New_York"))
+    for i, ts in enumerate(x.get("timestamp", [])):
+        date = datetime.fromtimestamp(ts, tz).date()
+        close_at = datetime.combine(date, datetime.min.time(), tz).replace(hour=16)
+        if close_at > end:
+            continue
+        value = adjusted[i] if i < len(adjusted) else None
+        if value is None:
+            continue
+        out.append(
+            {
+                "asset_id": asset["id"],
+                "date": date.isoformat(),
+                "close": float(value),
+                "close_at": close_at.isoformat(),
+                "available_at": now(),
+                "currency": asset["currency"],
+                "adjustment": "adjusted",
+                "source_url": "https://finance.yahoo.com/quote/"
+                + quote(symbol, safe="")
+                + "/history/",
+                "source_name": "Yahoo Finance · 公开补充（复权日线）",
+            }
+        )
+    if not out:
+        raise SourceError("公开补充未返回有效行情")
+    return [validate_price(r) for r in out]
+
+
+def market_data(asset):
+    end = dt(now()).astimezone(CN)
+    start = end - timedelta(days=120)
+    out = []
+    if asset["market"] == "US":
+        return yahoo_prices(asset)
+    else:
+        api = "daily" if asset["market"] == "A" else "hk_daily"
+        args = {
+            "ts_code": asset["id"],
+            "start_date": start.strftime("%Y%m%d"),
+            "end_date": end.strftime("%Y%m%d"),
+        }
+        if asset["market"] == "HK":
+            global _HK_RETRY_AFTER
+            try:
+                with _HK_LOCK:
+                    if time.monotonic() < _HK_RETRY_AFTER:
+                        raise SourceError("Tushare 港股限频窗口内，暂缓重试")
+                    _HK_RETRY_AFTER = time.monotonic() + 3600
+                    rows = tus(api, args, "ts_code,trade_date,close")
+            except SourceError as error:
+                fallback = yahoo_prices(asset)
+                for p in fallback:
+                    p["fallback_note"] = str(error)
+                return fallback
+        else:
+            rows = tus(api, args, "ts_code,trade_date,close")
+        factor = {}
+        if asset["market"] == "A":
+            try:
+                factor = {
+                    r["trade_date"]: r["adj_factor"]
+                    for r in tus("adj_factor", args, "trade_date,adj_factor")
+                }
+            except SourceError:
+                pass
+        last_factor = factor[max(factor)] if factor else None
+        for r in rows:
+            date = datetime.strptime(r["trade_date"], "%Y%m%d").date()
+            t = datetime.combine(date, datetime.min.time(), CN).replace(
+                hour=15 if asset["market"] == "A" else 16
+            )
+            if t > end:
+                continue
+            f = factor.get(r["trade_date"])
+            value = float(r["close"]) * (f / last_factor if f and last_factor else 1)
+            out.append(
+                {
+                    "asset_id": asset["id"],
+                    "date": date.isoformat(),
+                    "close": value,
+                    "close_at": t.isoformat(),
+                    "available_at": now(),
+                    "currency": asset["currency"],
+                    "adjustment": "adjusted" if f else "raw",
+                    "source_url": "https://tushare.pro/document/2?doc_id="
+                    + ("27" if api == "daily" else "192"),
+                    "source_name": "Tushare " + api,
+                }
+            )
+    if not out:
+        raise SourceError("未取得有效收盘行情")
+    return [validate_price(r) for r in out]
+
+
+def collect(assets, progress=lambda x: None):
+    tasks = {
+        "Fed 日历": fed_events,
+        "国家统计局日历": nbs_events,
+        "BEA 日历": bea_events,
+        "BLS 日历": bls_events,
+        "央行公告": pboc_events,
+        "H.10 汇率": fx_data,
+    }
+    for api in ["npr", "news", "major_news", "cctv_news"]:
+        tasks["Tushare " + api] = lambda a=api: corpus_events(a)
+    for a in assets:
+        tasks["行情 " + a["id"]] = lambda asset=a: market_data(asset)
+    events = []
+    prices = []
+    fx = None
+    statuses = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        futures = {pool.submit(f): name for name, f in tasks.items()}
+        for future in concurrent.futures.as_completed(futures):
+            name = futures[future]
+            try:
+                result = future.result()
+                if name == "H.10 汇率":
+                    fx = result
+                    count = len(result["series"])
+                elif name.startswith("行情 "):
+                    prices.extend(result)
+                    count = len(result)
+                else:
+                    events.extend(result)
+                    count = len(result)
+                statuses.append(
+                    {
+                        "name": name,
+                        "status": "ok" if count else "empty",
+                        "count": count,
+                        "checked_at": now(),
+                        "detail": (
+                            (
+                                "使用 "
+                                + result[0].get("source_name", "行情")
+                                + "；"
+                                + result[0].get("fallback_note", "")
+                            )
+                            if name.startswith("行情 ") and result
+                            else "读取成功；未代表完整性或语义核验"
+                        ),
+                    }
+                )
+            except Exception as e:
+                statuses.append(
+                    {
+                        "name": name,
+                        "status": "error",
+                        "count": 0,
+                        "checked_at": now(),
+                        "detail": (
+                            str(e)
+                            if isinstance(e, SourceError)
+                            else "解析失败：" + type(e).__name__
+                        ),
+                    }
+                )
+            progress("已检查 " + name)
+    return events, prices, fx, statuses

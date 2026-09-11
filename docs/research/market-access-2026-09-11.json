@@ -1,0 +1,26 @@
+[
+  {
+    "api": "daily",
+    "code": 0,
+    "rows": 91,
+    "permission_error": false
+  },
+  {
+    "api": "adj_factor",
+    "code": 0,
+    "rows": 91,
+    "permission_error": false
+  },
+  {
+    "api": "hk_daily",
+    "code": 0,
+    "rows": 91,
+    "permission_error": false
+  },
+  {
+    "api": "us_daily",
+    "code": 40203,
+    "rows": 0,
+    "permission_error": true
+  }
+]

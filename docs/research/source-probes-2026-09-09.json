@@ -1,0 +1,390 @@
+{
+  "checked_date": "2026-09-09",
+  "timezone": "Asia/Shanghai",
+  "method": "Unauthenticated read-only HTTP GET from local machine; public Alpha Vantage demo key and public Trading Economics guest attempted. Documentation success is not authenticated API success. Hashes refer to UTF-8 decoded captures.",
+  "results": [
+    {
+      "name": "fed_calendar",
+      "url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+      "final_url": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 164831,
+      "sha256_utf8_capture": "3244b7d72e2c41e52fdfbe56eeb46e41f6305927ef46271523dd20952f778ece"
+    },
+    {
+      "name": "bls_schedule",
+      "url": "https://www.bls.gov/schedule/2026/home.htm",
+      "error": "HTTP Error 403: Forbidden"
+    },
+    {
+      "name": "bls_ics",
+      "url": "https://www.bls.gov/schedule/news_release/bls.ics",
+      "error": "HTTP Error 403: Forbidden"
+    },
+    {
+      "name": "bea_schedule",
+      "url": "https://www.bea.gov/news/schedule",
+      "final_url": "https://www.bea.gov/news/schedule",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 75122,
+      "sha256_utf8_capture": "da2b80b782f4ec90fccb4061b4765181c7e92d0a6ccac09bbe6138aed481bdec"
+    },
+    {
+      "name": "fred_docs",
+      "url": "https://fred.stlouisfed.org/docs/api/fred/",
+      "error": "The read operation timed out"
+    },
+    {
+      "name": "fred_dexchus",
+      "url": "https://fred.stlouisfed.org/graph/graph.csv?id=DEXCHUS&cosd=2026-08-01&coed=2026-09-09",
+      "error": "The read operation timed out"
+    },
+    {
+      "name": "pboc_omo",
+      "url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/index.html",
+      "final_url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/index.html",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 40079,
+      "sha256_utf8_capture": "2b3ed1a3fdfa0a15536d9ab50a38392133b4807dffec1249c4bec8bc8b50a650"
+    },
+    {
+      "name": "pboc_home",
+      "url": "https://www.pbc.gov.cn/",
+      "final_url": "https://www.pbc.gov.cn/",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 141064,
+      "sha256_utf8_capture": "69e71b033bbfa7d1d68416a30aeea11aab39951f8b60534b7d58d9ad2ba4eaf2"
+    },
+    {
+      "name": "nbs_calendar",
+      "url": "https://www.stats.gov.cn/sj/fbrc/",
+      "final_url": "https://www.stats.gov.cn/sj/fbrc/",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 625,
+      "sha256_utf8_capture": "7afa4dca42888b42fbca987666728cb2a236aa6372a43abad39e2ad1eb304687"
+    },
+    {
+      "name": "chinamoney_lpr",
+      "url": "https://www.chinamoney.com.cn/chinese/bklpr/",
+      "final_url": "https://www.chinamoney.com.cn/chinese/bklpr/",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 21308,
+      "sha256_utf8_capture": "673c0cc2f6c5a494f67fbc1d033617551f1382ad4527847a4ed1b6cb11e4e0ca"
+    },
+    {
+      "name": "cfets_fx",
+      "url": "https://www.chinamoney.com.cn/chinese/bkccpr/",
+      "final_url": "https://www.chinamoney.com.cn/chinese/bkccpr/",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 24469,
+      "sha256_utf8_capture": "f817d6f534aab85bad724c8477099c26492583fa827d462683d69f0d5d0bcebf"
+    },
+    {
+      "name": "te_docs",
+      "url": "https://docs.tradingeconomics.com/economic_calendar/snapshot/",
+      "final_url": "https://docs.tradingeconomics.com/economic_calendar/snapshot/",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 270774,
+      "sha256_utf8_capture": "8365c7ae3abda6d2a3c5efd454e5dc03ecccd3f98c2536a74df3ecb35290c8f6"
+    },
+    {
+      "name": "te_pricing",
+      "url": "https://tradingeconomics.com/analytics/api.aspx",
+      "final_url": "https://tradingeconomics.com/analytics/api.aspx",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 100853,
+      "sha256_utf8_capture": "7af500ebd981b4ac7229dd351933ce82823422394aee3e9c801b7e2fa6d78b45"
+    },
+    {
+      "name": "finnhub_docs",
+      "url": "https://finnhub.io/docs/api/economic-calendar",
+      "final_url": "https://finnhub.io/docs/api/economic-calendar",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 445937,
+      "sha256_utf8_capture": "6f358aca7a65966c4344af7d3a0d23d9b1c885acecca82f9a9c8dcd74b0d87f0"
+    },
+    {
+      "name": "fmp_calendar",
+      "url": "https://site.financialmodelingprep.com/developer/docs/stable/economics-calendar",
+      "final_url": "https://site.financialmodelingprep.com/developer/docs/stable/economics-calendar",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 89594,
+      "sha256_utf8_capture": "f51f9ac8cfa34e3c1885600e5342407c3a5808f2a7ce691ab6ac5c1d90936000"
+    },
+    {
+      "name": "alpha_docs",
+      "url": "https://www.alphavantage.co/documentation/",
+      "final_url": "https://www.alphavantage.co/documentation/",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 1059477,
+      "sha256_utf8_capture": "1f7f7f4a98113b551dfff6e63af58947dc02977b4ae290ccf30c5559fb76eed2"
+    },
+    {
+      "name": "akshare_docs",
+      "url": "https://akshare.akfamily.xyz/data/macro/macro.html",
+      "final_url": "https://akshare.akfamily.xyz/data/macro/macro.html",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 1444014,
+      "sha256_utf8_capture": "45aa1c1a9d5947aad51747dd8bebf984abd0af608718ff9a9cbd69dd049acdd6"
+    },
+    {
+      "name": "nbs_calendar_detail",
+      "url": "https://www.stats.gov.cn/sj/fbrc/bnxxfb/",
+      "final_url": "https://www.stats.gov.cn/sj/fbrc/bnxxfb/",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 225335,
+      "sha256_utf8_capture": "dc4e07081e16d3c81cf7ee4e68dc42043faf14b57109b4b731fd393a4a2e5646"
+    },
+    {
+      "name": "pboc_omo_sample",
+      "url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/2026090909094893664/index.html",
+      "final_url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/2026090909094893664/index.html",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 29665,
+      "sha256_utf8_capture": "365b69776c09b1e2bec206fc65c496ac644fffafcaa7d808260ca6d5d897e173"
+    },
+    {
+      "name": "pboc_rates",
+      "url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125440/index.html",
+      "final_url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125440/index.html",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 45164,
+      "sha256_utf8_capture": "5f5916b7ff349532f20d0a2c0443beb8e44406410338924ab9dd4d4924ae79b0"
+    },
+    {
+      "name": "pboc_policy",
+      "url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/index.html",
+      "final_url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/index.html",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 45267,
+      "sha256_utf8_capture": "e9cceb2b3058aec26a3b16b2571b2d68e5942bf9e64870da85c8f7223a699277"
+    },
+    {
+      "name": "fed_h10",
+      "url": "https://www.federalreserve.gov/releases/h10/current/",
+      "final_url": "https://www.federalreserve.gov/releases/h10/current/",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 85830,
+      "sha256_utf8_capture": "1a8c325a4d6ea9808bc27c95c40a881275dad0e4b9d49eece2b49432c10dc8ef"
+    },
+    {
+      "name": "fred_key",
+      "url": "https://fred.stlouisfed.org/docs/api/api_key.html",
+      "error": "The read operation timed out"
+    },
+    {
+      "name": "fred_fx_page",
+      "url": "https://fred.stlouisfed.org/series/DEXCHUS",
+      "error": "The read operation timed out"
+    },
+    {
+      "name": "te_fields",
+      "url": "https://docs.tradingeconomics.com/economic_calendar/response-fields/",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "name": "te_auth",
+      "url": "https://docs.tradingeconomics.com/get_started/authentication/",
+      "final_url": "https://docs.tradingeconomics.com/get_started/authentication/",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 84931,
+      "sha256_utf8_capture": "3f30483bc1c51ccacdaf625db21130da41616aeb8fe4a5f2ef7e138f0e703a8e"
+    },
+    {
+      "name": "te_guest",
+      "url": "https://api.tradingeconomics.com/calendar?c=guest:guest",
+      "error": "<urlopen error EOF occurred in violation of protocol (_ssl.c:1129)>"
+    },
+    {
+      "name": "alpha_sample",
+      "url": "https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=IBM&apikey=demo",
+      "final_url": "https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=IBM&apikey=demo",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 21309,
+      "sha256_utf8_capture": "44d218c079220759cf172c31e49e192dd3a20cc6432d3e2ddc0f0c483338c35c"
+    },
+    {
+      "name": "alpha_support",
+      "url": "https://www.alphavantage.co/support/",
+      "error": "<urlopen error EOF occurred in violation of protocol (_ssl.c:1129)>"
+    },
+    {
+      "name": "sec_docs",
+      "url": "https://www.sec.gov/search-filings/edgar-application-programming-interfaces",
+      "error": "HTTP Error 403: Forbidden"
+    },
+    {
+      "name": "kweb_holdings",
+      "url": "https://kraneshares.com/kweb/",
+      "final_url": "https://kraneshares.com/etf/kweb/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 206630,
+      "sha256_utf8_capture": "44a216c86a3854dbc34227b209f907322bb11849779c7b0cb998041fb433eb54"
+    },
+    {
+      "name": "pboc_mlf",
+      "url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125437/125446/index.html",
+      "final_url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125437/125446/index.html",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 39720,
+      "sha256_utf8_capture": "7c29814a56f5d8008bfa44dc8801f3cfb02f2e58565e77f8fee4c2248b487fe3"
+    },
+    {
+      "name": "pboc_slf",
+      "url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125437/125443/index.html",
+      "final_url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125437/125443/index.html",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 41847,
+      "sha256_utf8_capture": "091a2543f1d2847fb842fb0c810dd274e7112863cb6b0536ecd86d1ff239c128"
+    },
+    {
+      "name": "pboc_overview",
+      "url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125463/index.html",
+      "final_url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125463/index.html",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 29554,
+      "sha256_utf8_capture": "2ebb8a7d4d8d403073dbce779fc13236112d0ed2e6f2c1055f455f65597db9a4"
+    },
+    {
+      "name": "pboc_reports",
+      "url": "https://www.pbc.gov.cn/rmyh/106866/index.html",
+      "final_url": "https://www.pbc.gov.cn/rmyh/106866/index.html",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 27028,
+      "sha256_utf8_capture": "5da62f039c4787640653f4d8ae81d13ebfe179425341d572d4c3c493c9b98aa2"
+    },
+    {
+      "name": "tushare_daily",
+      "url": "https://tushare.pro/document/2?doc_id=27",
+      "final_url": "https://tushare.pro/document/2?doc_id=27",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 36028,
+      "sha256_utf8_capture": "0895bad15c276accd0d6167500c408bc2236892ba465d195eabb657086f8b923"
+    },
+    {
+      "name": "tushare_adj",
+      "url": "https://tushare.pro/document/2?doc_id=28",
+      "final_url": "https://tushare.pro/document/2?doc_id=28",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 34538,
+      "sha256_utf8_capture": "ee3cd25daa2bdabb3ead42cc1508f3a3d1df927b49f031072269f4d35f50c7cc"
+    },
+    {
+      "name": "tushare_hk",
+      "url": "https://tushare.pro/document/2?doc_id=192",
+      "final_url": "https://tushare.pro/document/2?doc_id=192",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 35586,
+      "sha256_utf8_capture": "30cbf3a6b55c3393f1fb1aa9b0981aa5ee9906013174a337e32e5cb8740754a0"
+    },
+    {
+      "name": "tushare_us",
+      "url": "https://tushare.pro/document/2?doc_id=254",
+      "final_url": "https://tushare.pro/document/2?doc_id=254",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 34616,
+      "sha256_utf8_capture": "61da5d8ab0008239c95809e85c7d140650ba946f8dea46c1f62477be1d6d647f"
+    },
+    {
+      "name": "tushare_rights",
+      "url": "https://tushare.pro/document/1?doc_id=108",
+      "final_url": "https://tushare.pro/document/1?doc_id=108",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 26167,
+      "sha256_utf8_capture": "b6b3ebb0fde4ae63056292ed0aec987bd1793e0cb61e970794a967a5076adeaf"
+    },
+    {
+      "name": "eodhd_exchanges",
+      "url": "https://eodhd.com/financial-apis/exchanges-api-list-of-tickers-and-trading-hours",
+      "final_url": "https://eodhd.com/financial-apis/exchanges-api-list-of-tickers-and-trading-hours",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 168268,
+      "sha256_utf8_capture": "51ce11644367466f5f359fb6449bf9f4bcccb40c4ecadabe79c1801c4f1e873f"
+    },
+    {
+      "name": "longport_quotes",
+      "url": "https://open.longportapp.com/docs/quote/overview",
+      "final_url": "https://open.longportapp.com/docs/quote/overview",
+      "status": 200,
+      "content_type": "text/html;charset=utf-8",
+      "bytes": 95301,
+      "sha256_utf8_capture": "d32f82d7aef886af4907092dc30e0ab718822f40a144e84a6ad6cd7b0e5c1fc4"
+    },
+    {
+      "name": "akshare_hk",
+      "url": "https://akshare.akfamily.xyz/data/stock/stock.html",
+      "final_url": "https://akshare.akfamily.xyz/data/stock/stock.html",
+      "status": 200,
+      "content_type": "text/html; charset=utf-8",
+      "bytes": 3284441,
+      "sha256_utf8_capture": "7517c52bb5beba078fc6bfd1e73230db902a617f39d1b2a032b4574f618de0ed"
+    },
+    {
+      "name": "pboc_mlf_sample",
+      "url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125437/125446/125873/2026082417362891341/index.html",
+      "final_url": "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125437/125446/125873/2026082417362891341/index.html",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 27073,
+      "sha256_utf8_capture": "7ac24eb69aa59940bf459228b6914f0be23692eae748ba22adcbf882737781bd"
+    },
+    {
+      "name": "tushare_separate",
+      "url": "https://tushare.pro/document/1?doc_id=290",
+      "final_url": "https://tushare.pro/document/1?doc_id=290",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "bytes": 20320,
+      "sha256_utf8_capture": "765453b00496cdf9749a7d733c189766e3a2411d3ada03f3d96bb98c3c3ecb27"
+    },
+    {
+      "name": "fed_h10_history",
+      "url": "https://www.federalreserve.gov/releases/h10/hist/dat00_ch.htm",
+      "final_url": "https://www.federalreserve.gov/releases/h10/hist/dat00_ch.htm",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 1126850,
+      "sha256_utf8_capture": "761fabc33f27363a62a9a6c62058f2818c4ccca1698dadac42b49eb92bb64ede"
+    },
+    {
+      "name": "fed_h15",
+      "url": "https://www.federalreserve.gov/releases/h15/",
+      "final_url": "https://www.federalreserve.gov/releases/h15/",
+      "status": 200,
+      "content_type": "text/html",
+      "bytes": 105915,
+      "sha256_utf8_capture": "272d4fba665852d415fb505b7d243d38065a3f73a45bd63047a442842ed43e94"
+    }
+  ]
+}
