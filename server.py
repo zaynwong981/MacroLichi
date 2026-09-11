@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parent
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/display.js": ("display.js", "text/javascript; charset=utf-8"),
+    "/logo.png": ("logo.png", "image/png"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 
@@ -66,6 +68,20 @@ def handler_for(service, port):
                 return self.send(200, (ROOT / "web" / name).read_bytes(), typ)
             if url.path == "/api/state":
                 return self.send(200, dict(service.state(), csrf=token))
+            if url.path == "/api/calendar":
+                try:
+                    return self.send(
+                        200,
+                        service.calendar(
+                            q.get("report_id", [None])[0],
+                            q.get("start", [""])[0],
+                            q.get("end", [""])[0],
+                        ),
+                    )
+                except (ValueError, TypeError):
+                    return self.send(
+                        400, {"error": "请提供有效报告与不超过 43 天的日期范围"}
+                    )
             if url.path in ["/api/report", "/api/export"]:
                 r = service.store.report(q.get("id", [None])[0])
                 if not r:
@@ -117,6 +133,8 @@ def handler_for(service, port):
                     result = service.start(body)
                 elif route == "/api/profile":
                     result = service.save_profile(body)
+                elif route == "/api/settings":
+                    result = service.save_settings(body)
                 elif route == "/api/watch":
                     result = service.watch(body)
                 elif route == "/api/feedback":

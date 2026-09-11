@@ -4,7 +4,7 @@ import io
 import json
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from . import core, llm, sources
 from .sample import PROFILE, SEED
 from .store import Store
@@ -47,6 +47,9 @@ class Service:
             },
             "job": dict(self.job),
             "version": core.VERSION,
+            "settings": self.store.get(
+                "settings", {"calendar_view": "week", "glossary": True}
+            ),
             "event_version_count": sum(len(v) for v in all_.values()),
         }
 
@@ -380,10 +383,156 @@ class Service:
         return {"imported": len(validated)}
 
     def save_profile(self, body):
+        # The simplified form owns visible fields only. Never carry another
+        # security's hidden mapping over when the user changes its ticker.
+        body = copy.deepcopy(body)
+        if body.pop("simplified", False):
+            known = {(a["id"], a["market"]): a for a in PROFILE["assets"]}
+            known.update(
+                {(a["id"], a["market"]): a for a in self.store.get("profile")["assets"]}
+            )
+            for a in body.get("assets", []):
+                previous = known.get((a.get("id"), a.get("market")), {})
+                a["currency"] = {"A": "CNY", "HK": "HKD", "US": "USD"}.get(
+                    a.get("market"), ""
+                )
+                a["issuer"] = previous.get("issuer") or a.get("id", "")
+                a["factors"] = previous.get("factors") or (
+                    ["中国利率", "中国需求", "人民币汇率"]
+                    if a.get("market") == "A"
+                    else ["美元利率", "中国需求", "人民币汇率"]
+                )
+                a["confirmed"] = bool(previous.get("confirmed", False))
+                a["exposure_basis"] = previous.get(
+                    "exposure_basis", "基于市场的初始研究假设，未经公司业务核验"
+                )
         profile = core.validate_assets(body)
         self.store.put("profile:" + core.digest(profile), profile)
         self.store.put("profile", profile)
         return profile
+
+    def save_settings(self, body):
+        if (
+            set(body) != {"calendar_view", "glossary"}
+            or body.get("calendar_view") not in ["day", "week", "month"]
+            or type(body.get("glossary")) is not bool
+        ):
+            raise ValueError("设置无效，请选择日、周或月视图")
+        self.store.put("settings", body)
+        return body
+
+    def calendar(self, report_id, start, end):
+        """Read saved schedules as of this report, including non-featured events.
+
+        Navigation never collects new data or invokes a model. Date-only foreign
+        schedules retain their source calendar date; they are not midnight UTC.
+        """
+        r = self.store.report(report_id)
+        if not r:
+            raise ValueError("报告不存在")
+        first, last = (
+            datetime.strptime(start, "%Y-%m-%d").date(),
+            datetime.strptime(end, "%Y-%m-%d").date(),
+        )
+        if not 0 <= (last - first).days <= 42:
+            raise ValueError("日历范围需为 1–43 天")
+        cutoff = core.dt(r["cutoff"])
+        featured = {e["id"]: e for e in r["events"]}
+        result = []
+        for id, versions in self.store.events().items():
+            usable = sorted(
+                [e for e in versions if core.dt(e["known_at"]) <= cutoff],
+                key=lambda e: core.dt(e["known_at"]),
+            )
+            if not usable:
+                continue
+            facts = [e for e in usable if e.get("actual") is not None]
+            e = copy.deepcopy(featured.get(id) or (facts or usable)[-1])
+            # Keep raw news as research input, not as a calendar entry. Featured
+            # news is still available alongside official schedules and policies.
+            if e.get("kind") == "news" and id not in featured:
+                continue
+            stamp = e.get("released_at") or e.get("scheduled_at")
+            day = (
+                core.dt(stamp).astimezone(core.CN).date().isoformat()
+                if stamp
+                else e.get("date")
+            )
+            if not day:
+                continue
+            span_start = day if stamp else (e.get("start_date") or day)
+            if day < start or span_start > end:
+                continue
+            e["calendar_date"], e["calendar_start"] = day, span_start
+            e["date_note"] = (
+                "北京时间 (GMT+8)"
+                if stamp
+                else "仅公布日期，时刻未确认"
+                + ("；美国事件沿用来源当地日期" if e.get("country") == "US" else "")
+            )
+            if id not in featured:
+                competing = [
+                    v
+                    for v in usable
+                    if v.get("actual") is not None
+                    and v.get("reference") == e.get("reference")
+                    and v.get("unit") == e.get("unit")
+                    and v.get("basis") == e.get("basis")
+                    and v.get("actual") != e.get("actual")
+                    and v["source_url"] != e["source_url"]
+                ]
+                if competing and not e.get("revision_confirmed"):
+                    e["status"] = "conflict"
+                    e["fact_status"] = "来源冲突"
+                    e["conflicting_sources"] = [
+                        {
+                            "source_url": v["source_url"],
+                            "source_name": v["source_name"],
+                            "quote": v["quote"],
+                        }
+                        for v in competing + [e]
+                    ]
+                score, matches = core.relevance(e, r["profile"]["assets"])
+                e.update(
+                    score=score,
+                    matches=matches,
+                    phase=core.phase(e, cutoff),
+                    versions=usable,
+                    market_responses=[],
+                    related_weight=None,
+                    surprise=core.surprise(e.get("actual"), e.get("forecast"), e),
+                    analysis_status="日历资料 · 未生成专项解读",
+                    evidence_strength="不足",
+                )
+                e["analysis"] = {
+                    "summary": (
+                        "已保存的宏观事件日程。此条未入选该期周报，尚无专项影响解读；请结合来源与关注资产核验。"
+                        if e.get("status") != "conflict"
+                        else "来源存在冲突，请先核对原始发布，暂停影响方向判断。"
+                    ),
+                    "paths": [],
+                    "watch": [],
+                    "evidence_ids": [id],
+                }
+            result.append(e)
+        return {
+            "report_id": r["id"],
+            "cutoff": r["cutoff"],
+            "start": start,
+            "end": end,
+            "events": sorted(
+                result,
+                key=lambda e: (
+                    e["calendar_date"],
+                    (
+                        core.dt(e.get("released_at") or e["scheduled_at"]).timestamp()
+                        if e.get("released_at") or e.get("scheduled_at")
+                        else float("inf")
+                    ),
+                    e["id"],
+                ),
+            ),
+        }
 
     def feedback(self, body):
         if (
@@ -451,7 +600,7 @@ def markdown(r):
         )
 
     out = [
-        "# 宏观事件周报",
+        "# 荔观 MacroLichi · 宏观事件周报",
         f"\n截止：{r['cutoff']} · 至 {r['until']}",
         f"生成：{r['created_at']} · 模式：{r['mode']}",
         f"组合版本：{r['profile_version']} · 规则：{r['rule_version']}",

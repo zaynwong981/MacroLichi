@@ -73,6 +73,28 @@ class LocalHTTP(unittest.TestCase):
         self.assertEqual(self.fetch("/api/profile", {"assets": []}, csrf)[0], 400)
         self.assertEqual(self.fetch("/api/report?id=missing")[0], 404)
 
+    def test_calendar_settings_and_brand_assets(self):
+        state = json.loads(self.fetch("/api/state")[1])
+        token = {"X-Macro-Token": state["csrf"]}
+        settings = {"calendar_view": "month", "glossary": False}
+        self.assertEqual(self.fetch("/api/settings", settings)[0], 403)
+        self.assertEqual(self.fetch("/api/settings", settings, token)[0], 200)
+        self.assertEqual(json.loads(self.fetch("/api/state")[1])["settings"], settings)
+        path = (
+            "/api/calendar?report_id="
+            + state["report"]["id"]
+            + "&start=2026-09-01&end=2026-09-30"
+        )
+        status, body, _ = self.fetch(path)
+        self.assertEqual(status, 200)
+        self.assertGreater(len(json.loads(body)["events"]), 0)
+        self.assertEqual(self.fetch("/api/calendar?start=bad")[0], 400)
+        self.assertEqual(
+            self.fetch(path, headers={"Origin": "https://evil.example"})[0], 403
+        )
+        self.assertEqual(self.fetch("/logo.png")[2]["Content-Type"], "image/png")
+        self.assertEqual(self.fetch("/display.js")[0], 200)
+
     def test_csv_import(self):
         state = json.loads(self.fetch("/api/state")[1])
         csv = "asset_id,date,close,close_at,available_at,currency,adjustment,source_url\nBABA,2026-09-08,100,2026-09-08T16:00:00-04:00,2026-09-09T00:00:00+00:00,USD,adjusted,https://example.com/prices\n"
