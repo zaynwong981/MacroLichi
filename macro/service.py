@@ -439,6 +439,7 @@ class Service:
         cutoff = core.dt(r["cutoff"])
         featured = {e["id"]: e for e in r["events"]}
         result = []
+        bounds = {"first": None, "last": None}
         for id, versions in self.store.events().items():
             usable = sorted(
                 [e for e in versions if core.dt(e["known_at"]) <= cutoff],
@@ -461,6 +462,8 @@ class Service:
             if not day:
                 continue
             span_start = day if stamp else (e.get("start_date") or day)
+            bounds["first"] = min(bounds["first"] or span_start, span_start)
+            bounds["last"] = max(bounds["last"] or day, day)
             if day < start or span_start > end:
                 continue
             e["calendar_date"], e["calendar_start"] = day, span_start
@@ -520,6 +523,7 @@ class Service:
             "cutoff": r["cutoff"],
             "start": start,
             "end": end,
+            "bounds": bounds,
             "events": sorted(
                 result,
                 key=lambda e: (

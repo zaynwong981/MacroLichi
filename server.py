@@ -13,6 +13,7 @@ from macro.service import Service, markdown
 ROOT = Path(__file__).resolve().parent
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/display.js": ("display.js", "text/javascript; charset=utf-8"),
     "/logo.png": ("logo.png", "image/png"),

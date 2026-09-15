@@ -118,6 +118,31 @@ class RevisionTests(unittest.TestCase):
         self.assertEqual(rows[0]["analysis"]["paths"], [])
         self.assertEqual(len(self.s.store.reports()), 1)
 
+    def test_calendar_bounds_ignore_view_window_and_unavailable_news(self):
+        base = self.s.calendar(self.report["id"], "2026-09-01", "2026-09-30")["bounds"]
+        for id, kind, known, day in [
+            ("earliest", "schedule", "2026-09-01T00:00:00+08:00", "2020-01-02"),
+            ("latest", "schedule", "2026-09-01T00:00:00+08:00", "2027-02-03"),
+            ("future-known", "schedule", "2099-01-01T00:00:00+08:00", "2099-01-02"),
+            ("raw-news", "news", "2026-09-01T00:00:00+08:00", "2000-01-01"),
+        ]:
+            e = {**copy.deepcopy(SEED[0]), "id": id, "kind": kind,
+                 "known_at": known, "date": day, "start_date": day}
+            e.pop("scheduled_at", None)
+            e.pop("released_at", None)
+            self.s.store.upsert_events([core.sanitize_event(e)])
+        result = self.s.calendar(self.report["id"], "2030-01-01", "2030-01-01")
+        self.assertEqual(result["events"], [])
+        self.assertEqual(result["bounds"], {"first": "2020-01-02", "last": "2027-02-03"})
+        self.assertNotEqual(base, result["bounds"])
+
+    def test_calendar_bounds_empty_when_no_available_events(self):
+        from unittest.mock import patch
+        with patch.object(self.s.store, "events", return_value={}):
+            data = self.s.calendar(self.report["id"], "2026-09-01", "2026-09-30")
+        self.assertEqual(data["bounds"], {"first": None, "last": None})
+        self.assertEqual(data["events"], [])
+
     def test_calendar_rejects_invalid_or_unbounded_ranges(self):
         for start, end in [
             ("2026-09-30", "2026-09-01"),

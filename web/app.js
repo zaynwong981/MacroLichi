@@ -123,9 +123,9 @@ function calendarView() {
     events = calendarEvents();
   const label =
     calendarMode === "month"
-      ? calendarAnchor.slice(0, 7).replace("-", " / ")
+      ? calendarAnchor.slice(0, 7).replace("-", "/") + "/01 — " + Display.shiftDay(Display.shiftMonth(calendarAnchor.slice(0, 7) + "-01", 1), -1).replaceAll("-", "/")
       : days[0].replaceAll("-", "/") +
-        (days.length > 1 ? " — " + days.at(-1).slice(5).replace("-", "/") : "");
+        (days.length > 1 ? " — " + days.at(-1).replaceAll("-", "/") : "");
   return `<section class="calendar panel" aria-label="宏观事件日历"><div class="calendar-toolbar"><div><h2>宏观事件日历</h2><p class="small muted">${esc(label)}</p></div><div class="calendar-controls"><div class="segmented" role="group" aria-label="日历视图">${[
     ["day", "日"],
     ["week", "周"],
@@ -137,7 +137,7 @@ function calendarView() {
     )
     .join(
       "",
-    )}</div><div class="actions"><button data-calendar-step="-1" aria-label="上一${{ day: "天", week: "周", month: "月" }[calendarMode]}">上一${{ day: "天", week: "周", month: "月" }[calendarMode]}</button><button data-action="calendar-today">今天</button><button data-calendar-step="1" aria-label="下一${{ day: "天", week: "周", month: "月" }[calendarMode]}">下一${{ day: "天", week: "周", month: "月" }[calendarMode]}</button></div><label class="date-jump">跳转日期<input type="date" id="calendar-jump" value="${calendarAnchor}"></label></div></div>
+    )}</div><div class="actions"><button data-calendar-bound="first" aria-label="最早记录日" title="最早记录日" ${!calendarData?.bounds?.first ? "disabled" : ""}>${UI.icon("first")}</button><button data-calendar-step="-1" aria-label="上一${{ day: "天", week: "周", month: "月" }[calendarMode]}" title="上一${{ day: "天", week: "周", month: "月" }[calendarMode]}">${UI.icon("left")}</button><button data-action="calendar-today">今天</button><button data-calendar-step="1" aria-label="下一${{ day: "天", week: "周", month: "月" }[calendarMode]}" title="下一${{ day: "天", week: "周", month: "月" }[calendarMode]}">${UI.icon("right")}</button><button data-calendar-bound="last" aria-label="最晚记录日" title="最晚记录日" ${!calendarData?.bounds?.last ? "disabled" : ""}>${UI.icon("last")}</button></div><label class="date-jump">跳转日期<input type="date" id="calendar-jump" value="${calendarAnchor}"></label></div></div>
     <div class="calendar-grid ${calendarMode}">${calendarMode !== "day" ? ["一", "二", "三", "四", "五", "六", "日"].map((x) => `<div class="weekday">周${x}</div>`).join("") : ""}${days
       .map((key) => {
         const rows = events.filter((e) => Display.onDay(e, key));
@@ -163,7 +163,7 @@ function eventRows(events) {
                   .join("-"),
               )
             : "时刻未确认"
-        }</small></div><div><div class="tagrow">${pill(e.country === "CN" ? "中国" : "美国", "gray")}${pill(e.phase, e.phase === "待公布" ? "" : "gray")}</div><h3>${esc(e.title)}</h3><p>${esc(e.source_name)}${e.date_note ? " · " + esc(e.date_note) : ""}</p></div><button data-event="${esc(e.id)}">查看详情</button></article>`,
+        }</small></div><div><div class="tagrow">${pill(UI.country(e.country), "gray")}${pill(e.phase, e.phase === "待公布" ? "" : "gray")}</div><h3>${esc(e.title)}</h3><p>${esc(e.source_name)}${e.date_note ? " · " + esc(e.date_note) : ""}</p></div><button data-event="${esc(e.id)}">查看详情</button></article>`,
     )
     .join("");
 }
@@ -193,7 +193,7 @@ function reportView() {
     .slice(0, 3)
     .map(
       (e) =>
-        `<article class="priority"><div>${pill(e.country === "CN" ? "中国" : "美国", "gray")} ${pill(e.phase)}</div><h3>${esc(e.title)}</h3><p>${esc(e.analysis.summary)}</p><div class="card-bottom">${tags([...new Set(e.matches.map((a) => a.name))])}<button class="textbutton" data-event="${esc(e.id)}">传导路径与证据 →</button></div></article>`,
+        `<article class="priority"><div>${pill(UI.country(e.country), "gray")} ${pill(e.phase)}</div><h3>${esc(e.title)}</h3><p>${esc(e.analysis.summary)}</p><div class="card-bottom">${tags([...new Set(e.matches.map((a) => a.name))])}<button class="textbutton" data-event="${esc(e.id)}">传导路径与证据 →</button></div></article>`,
     )
     .join("")}</div>
   <div class="columns"><section><div class="sectionhead"><h2>本期关注组合</h2><button class="textbutton" data-view="assets">编辑关注资产 →</button></div><div class="panel">${r.profile.assets.map((a) => `<div class="assetmini"><div>${esc(a.name)}<small>${esc(a.id)} · ${esc(a.currency)}</small></div><span class="small muted">${esc({ A: "A 股", HK: "港股", US: "中概股" }[a.market])}</span></div>`).join("")}</div><div class="feedback"><span>这份周报对你有帮助吗？</span><button data-rating="useful">有用</button><button data-rating="irrelevant">关联偏弱</button><button data-rating="wrong">有事实错误</button></div></section><aside><div class="sectionhead"><h2>汇率背景</h2>${pill("延迟数据", "gray")}</div>${fxPanel(r.fx)}</aside></div>
@@ -246,7 +246,7 @@ function assetsView() {
       )
       .join(
         "",
-      )}</select></label><label>关注期限<select id="horizon">${["1–4 周", "1–3 个月", "长期关注"].map((x) => `<option ${draft.horizon === x ? "selected" : ""}>${x}</option>`).join("")}</select></label><label>示例组合<input id="example" type="checkbox" ${draft.example ? "checked" : ""}> 保留示例标识</label></div></div>${draft.assets
+      )}</select></label><label>关注期限<select id="horizon">${[["1–4 周", "短期（1-4周）"], ["1–3 个月", "中期（1-3个月）"], ["长期关注", "长期（>3个月）"]].map(([v, n]) => `<option value="${v}" ${draft.horizon === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label><label>示例组合<input id="example" type="checkbox" ${draft.example ? "checked" : ""}> 保留示例标识</label></div></div>${draft.assets
       .map(
         (a, i) =>
           `<section class="panel assetedit" data-asset-index="${i}"><div class="assethead"><h2>${esc(a.name || "新证券")}</h2><button data-remove="${i}" class="textbutton danger">移除</button></div><div class="formgrid">${[
@@ -333,7 +333,7 @@ function sourcesView() {
       "联网更新只拉取有限窗口；成功读取不代表完整覆盖或内容已核实。",
       generateButton(),
     ) +
-    `<div class="columns"><section class="panel"><h2>连接与最近读取</h2><p class="small muted">DeepSeek ${state.credentials.deepseek ? "已配置" : "未配置"} · Tushare ${state.credentials.tushare ? "已配置" : "未配置"}</p>${state.sources.map((s) => `<div class="statusbox"><div><strong>${esc(s.name)}</strong><div class="small muted">${esc(s.detail) + (s.last_success_at ? " · 上次成功 " + date(s.last_success_at) : "")}</div><div class="small muted">${date(s.checked_at)}</div></div><div>${pill(s.status === "ok" ? "已读取 " + s.count + " 条" : s.status === "empty" ? "窗口内无相关记录" : "更新失败", s.status === "ok" ? "" : "amber")}</div></div>`).join("") || "<p>尚未联网采集。</p>"}<p class="notice">港股未复权价格仅保存为原始行情，不生成可能受除权影响的事件收益。中概股以及港股限频时使用 Yahoo 公开补充。新闻原文缓存仅在本机。</p></section><section class="panel"><h2>补充事件或行情</h2><p class="small muted">JSON / CSV，最大 2 MB。事件必须含来源和资料可得时间；人工导入会单独标识。</p><label>数据类型<select id="import-type"><option value="events">宏观事件</option><option value="prices">收盘行情</option></select></label><label>选择文件<input id="import-file" type="file" accept=".json,.csv"></label><button class="primary" data-action="import">导入并校验</button><p class="small"><a href="/api/example?type=events">事件 JSON 示例 ↓</a><br><a href="/api/example?type=prices">行情 CSV 示例 ↓</a></p><div class="divider"></div><h3>事件后更新</h3><p class="small muted">更新周报会重新采集事件。尚未有结构化实际值的事件显示“等待数据”；可导入同一 ID 的公布值或修订值，保留旧版本。导入后到历史页按当前时间生成回放以查看。</p></section></div>`
+    `<div class="columns"><section class="panel"><h2>连接与最近读取</h2><p class="small muted">DeepSeek ${state.credentials.deepseek ? "已配置" : "未配置"} · Tushare ${state.credentials.tushare ? "已配置" : "未配置"}</p>${state.sources.map((s) => `<div class="statusbox"><div><strong>${esc(s.name)}</strong><div class="small muted">${esc(s.detail) + (s.last_success_at ? " · 上次成功 " + date(s.last_success_at) : "")}</div><div class="small muted">${date(s.checked_at)}</div></div><div>${pill(s.status === "ok" ? "已读取 " + s.count + " 条" : s.status === "empty" ? "窗口内无相关记录" : "更新失败", s.status === "ok" ? "" : "amber")}</div></div>`).join("") || "<p>尚未联网采集。</p>"}<p class="notice">港股未复权价格仅保存为原始行情，不生成可能受除权影响的事件收益。中概股以及港股限频时使用 Yahoo 公开补充。新闻原文缓存仅在本机。</p></section><section class="panel"><h2>补充事件或行情</h2><p class="small muted">JSON / CSV，最大 2 MB。事件必须含来源和资料可得时间；人工导入会单独标识。</p><label>数据类型<select id="import-type"><option value="events">宏观事件</option><option value="prices">收盘行情</option></select></label><label>选择文件<input id="import-file" type="file" accept=".json,.csv"></label><button class="primary" data-action="import">导入并校验</button><p class="small"><a href="/api/example?type=events">下载事件 JSON 示例</a><br><a href="/api/example?type=prices">下载行情 CSV 示例</a></p><div class="divider"></div><h3>事件后更新</h3><p class="small muted">更新周报会重新采集事件。尚未有结构化实际值的事件显示“等待数据”；可导入同一 ID 的公布值或修订值，保留旧版本。导入后到历史页按当前时间生成回放以查看。</p></section></div>`
   );
 }
 function render() {
@@ -354,6 +354,7 @@ function render() {
     sources: sourcesView,
   }[view]();
   present($("#main"));
+  UI.enhanceSelects($("#main"));
 }
 function field(label, value) {
   return `<div><span>${label}</span><strong>${esc(value ?? "未提供")}</strong></div>`;
@@ -412,6 +413,15 @@ document.addEventListener("click", async (ev) => {
       calendarMode = b.dataset.calendarMode;
       calendarSelection = null;
       render();
+      return;
+    }
+    if (b.dataset.calendarBound) {
+      const target = calendarData?.bounds?.[b.dataset.calendarBound];
+      if (target) {
+        calendarAnchor = target;
+        calendarSelection = target;
+        render();
+      }
       return;
     }
     if (b.dataset.calendarStep) {
@@ -512,7 +522,7 @@ document.addEventListener("click", async (ev) => {
       case "add-asset":
         readDraft();
         if (draft.assets.length >= 10) throw Error("最多 10 个证券");
-        draft.assets.push({
+        draft.assets.unshift({
           id: "",
           name: "",
           issuer: "",
@@ -523,6 +533,7 @@ document.addEventListener("click", async (ev) => {
           confirmed: false,
         });
         render();
+        $('.assetedit input[data-field="id"]')?.focus();
         break;
       case "save-assets":
         readDraft();
