@@ -1203,3 +1203,32 @@ select[hidden] { display: none; }
   .sidebar-collapsed .nav { padding: 8px 0; }
   #back-top { right: 14px; bottom: 16px; }
 }
+
+/* v0.3: data-backed reading and restrained status hierarchy. */
+.pill.phase-published { color: #32664c; background: #eaf3ed; }
+.pill.phase-waiting { color: #956125; background: #faf0df; }
+.pill.phase-upcoming { color: #a62c46; background: #f9edf0; }
+.day-number { font-size: 19px; font-weight: 700; }
+.day-preview { font-size: 12px; line-height: 1.5; }
+.calendar-cell.outside { background: #fafafa; color: #9b9ba3; }
+.calendar-cell.outside .day-preview, .calendar-cell.outside .day-count { opacity: .42; }
+.calendar-cell.outside .day-number { opacity: .55; }
+.calendar-cell.outside[aria-pressed="true"] { background: var(--accent-soft); }
+.replay-controls { justify-content: flex-start; align-items: flex-end; }
+.replay-controls label { margin: 0; }
+.fx-plot { position: relative; }
+.fx-plot svg { display: block; width: 100%; height: auto; }
+.fx-plot text { font-size: 11px; fill: var(--muted); }
+.fx-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.fx-axis { stroke: #aaaab3; fill: none; }
+.fx-gridline { stroke: var(--line); stroke-dasharray: 3 3; }
+.fx-hit-grid { position: absolute; left: 15.7%; right: 3.4%; top: 16.7%; bottom: 20%; display: grid; grid-template-columns: repeat(30,minmax(0,1fr)); }
+.fx-hit-grid button { padding: 0; border: 0; border-radius: 0; min-width: 0; background: transparent; }
+.fx-hit-grid button:hover, .fx-hit-grid button.selected { background: #a62c4618; box-shadow: inset 1px 0 var(--accent); }
+.fx-inspect { font-size: 12px; min-height: 30px; padding: 5px 8px; background: var(--accent-soft); color: var(--accent); border-radius: 6px; }
+.quote { white-space: pre-wrap; }
+.localbadge { font-variant-numeric: tabular-nums; }
+@media(max-width:600px) { .day-number { font-size: 17px; } .calendar-controls .date-jump { order: 0; } }
+.fx-interactive { position: relative; }
+.fx-inspect { display: none; position: absolute; top: 32px; left: 16%; z-index: 2; background: #fff; border: 1px solid var(--line); box-shadow: 0 4px 16px #24242a20; pointer-events: none; }
+.fx-inspect.visible { display: block; }

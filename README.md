@@ -1,6 +1,6 @@
 # 荔观 MacroLichi
 
-宏观事件日历与资产研究工作台 · Demo v0.2.1
+宏观事件日历与资产研究工作台 · Demo v0.3.0
 
 本地个人研究 Demo：围绕 A 股、港股和中概股关注列表，查看宏观事件日历、过去一周政策与资产条件传导路径。当前仅使用 **DeepSeek**。
 
@@ -59,3 +59,12 @@ node --test tests/test_display.cjs
 - [模型配置](docs/LLM配置指南.md) · [数据源探索](docs/数据源探索与接入建议.md)。
 
 本项目是研究工具，不预测个股涨跌幅、不执行交易。CiteCheck 保持归档。当前未部署云服务、未创建日更任务。
+
+## v0.3 数据资产与治理
+
+- [建库与云端备份方案](docs/data/v0.3数据建库方案.md)
+- [数据字典与治理规范](docs/data/数据字典与治理规范.md)
+- [真实采集与质量核验](docs/data/v0.3真实采集与质量核验.md)
+- [版本修改与验收](docs/verification_demand/v0.3修改对照与验收.md)
+
+在项目根目录执行 `.venv/bin/python scripts/ingest_data.py --collect --export`，先备份，再采集／治理与导出；不调用模型。仅导出可去掉 `--collect`。数据库、原始语料、备份和导出保留在本机 `data/`，不会提交 Git；导出默认包含个人配置，应按私有备份管理。

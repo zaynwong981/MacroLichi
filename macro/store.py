@@ -2,7 +2,7 @@ import json
 import os
 import sqlite3
 from pathlib import Path
-from .core import now, digest, dt
+from .core import now, digest, dt, price_version
 
 
 class Store:
@@ -21,10 +21,13 @@ class Store:
             """
             )
         os.chmod(self.path, 0o600)
+        from .governance import initialize
+        initialize(self)
 
     def connect(self):
         c = sqlite3.connect(self.path, timeout=15)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA foreign_keys=ON")
         return c
 
     def get(self, key, default=None):
@@ -119,7 +122,7 @@ class Store:
                     (
                         p["asset_id"],
                         p["date"],
-                        digest(p),
+                        price_version(p),
                         json.dumps(p, ensure_ascii=False),
                     ),
                 )

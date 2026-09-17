@@ -5,7 +5,7 @@ import json
 import threading
 import time
 from datetime import datetime, timedelta
-from . import core, llm, sources
+from . import core, llm, sources, governance
 from .sample import PROFILE, SEED
 from .store import Store
 
@@ -22,11 +22,17 @@ class Service:
         if not self.store.report():
             self.build("2026-09-09T12:01:00+08:00", False, True)
 
+    @staticmethod
+    def display_report(report):
+        if not report:
+            return report
+        return {**report, "events": [governance.display_event(e) for e in report["events"]]}
+
     def state(self):
         all_ = self.store.events()
         return {
             "profile": self.store.get("profile"),
-            "report": self.store.report(),
+            "report": self.display_report(self.store.report()),
             "history": [
                 {
                     "id": r["id"],
@@ -92,6 +98,9 @@ class Service:
             facts = [v for v in usable if v.get("actual") is not None]
             # A later refresh of a schedule must not erase a released value.
             e = copy.deepcopy((facts or usable)[-1])
+            if governance.display_event(e)["display_excluded"]:
+                continue
+            e["quote"] = governance.clean_content(e["quote"])
             competing = [
                 v
                 for v in usable
@@ -310,12 +319,13 @@ class Service:
             start = time.monotonic()
             try:
                 if not historical:
+                    capture = governance.Capture(self.store)
                     events, prices, fx, statuses = sources.collect(
                         self.store.get("profile")["assets"],
                         lambda msg: self.job.update(message=msg),
+                        capture=capture,
                     )
-                    self.store.upsert_events(events)
-                    self.store.save_prices(prices)
+                    capture.ingest(events, prices, fx, statuses)
                     previous = {
                         s["name"]: s for s in self.store.get("source_status", [])
                     }
@@ -347,6 +357,8 @@ class Service:
                     elapsed=round(time.monotonic() - start, 1),
                 )
             except Exception as e:
+                if "capture" in locals():
+                    capture.fail(type(e).__name__)
                 self.job.update(
                     status="error",
                     message=(
@@ -362,25 +374,32 @@ class Service:
         return self.job
 
     def import_data(self, body):
-        typ = body.get("type")
-        rows = body.get("rows")
+        typ, rows = body.get("type"), body.get("rows")
+        if typ not in ["events", "prices"]:
+            raise ValueError("仅支持 events 或 prices")
         if not isinstance(rows, list) or not 1 <= len(rows) <= 10000:
             raise ValueError("导入需要 1–10000 条记录")
-        if typ == "events":
-            validated = [core.sanitize_event(e) for e in rows]
-            # Import time is never a substitute for the original known-at evidence.
-            if any(core.dt(e["known_at"]) > core.dt(core.now()) for e in validated):
-                raise ValueError("资料可得时间不能在未来")
-            for e in validated:
-                e["imported"] = True
-                e["fact_status"] = "人工导入 · " + e["fact_status"]
-            self.store.upsert_events(validated)
-        elif typ == "prices":
-            validated = [core.validate_price(p) for p in rows]
-            self.store.save_prices(validated)
-        else:
-            raise ValueError("仅支持 events 或 prices")
-        return {"imported": len(validated)}
+        capture = governance.Capture(self.store)
+        capture.raw("人工导入", "local://manual-import", None, json.dumps(body, ensure_ascii=False))
+        try:
+            if typ == "events":
+                validated = [core.sanitize_event(e) for e in rows]
+                if any(core.dt(e["known_at"]) > core.dt(core.now()) for e in validated):
+                    raise ValueError("资料可得时间不能在未来")
+                for e in validated:
+                    e["imported"] = True
+                    e["fact_status"] = "人工导入 · " + e["fact_status"]
+            else:
+                validated = [core.validate_price(p) for p in rows]
+            summary = capture.ingest(validated if typ == "events" else [], validated if typ == "prices" else [], None, [])
+            # Imported rows have one local batch evidence object, not a remote receipt.
+            with self.store.connect() as c:
+                c.execute("UPDATE lineage SET source='人工导入' WHERE run_id=?", (capture.id,))
+            return {"imported": summary["events_accepted"] if typ == "events" else summary["prices_accepted"], "quality_issues": summary["quality_issues"]}
+        except (ValueError, TypeError, KeyError) as error:
+            capture.issue("import", "", "invalid_import", str(error))
+            capture.fail(type(error).__name__)
+            raise
 
     def save_profile(self, body):
         # The simplified form owns visible fields only. Never carry another
@@ -449,6 +468,8 @@ class Service:
                 continue
             facts = [e for e in usable if e.get("actual") is not None]
             e = copy.deepcopy(featured.get(id) or (facts or usable)[-1])
+            if governance.display_event(e)["display_excluded"]:
+                continue
             # Keep raw news as research input, not as a calendar entry. Featured
             # news is still available alongside official schedules and policies.
             if e.get("kind") == "news" and id not in featured:
@@ -517,7 +538,7 @@ class Service:
                     "watch": [],
                     "evidence_ids": [id],
                 }
-            result.append(e)
+            result.append(governance.display_event(e))
         return {
             "report_id": r["id"],
             "cutoff": r["cutoff"],

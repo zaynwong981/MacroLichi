@@ -38,7 +38,7 @@ let calendarMode,
 const pct = (v) => (v >= 0 ? "+" : "") + (v * 100).toFixed(2) + "%";
 const tags = (a) =>
   `<div class="tagrow">${a.map((x) => `<span class="tag">${esc(x)}</span>`).join("")}</div>`;
-const pill = (s, c = "") => `<span class="pill ${c}">${esc(s)}</span>`;
+const pill = (s, c = "") => `<span class="pill ${{"已公布":"phase-published", "等待数据":"phase-waiting", "待公布":"phase-upcoming"}[s] || c}">${esc(s)}</span>`;
 const link = (url, label) =>
   `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="inline-link">${esc(label)} ↗</a>`;
 function toast(msg) {
@@ -126,7 +126,7 @@ function calendarView() {
       ? calendarAnchor.slice(0, 7).replace("-", "/") + "/01 — " + Display.shiftDay(Display.shiftMonth(calendarAnchor.slice(0, 7) + "-01", 1), -1).replaceAll("-", "/")
       : days[0].replaceAll("-", "/") +
         (days.length > 1 ? " — " + days.at(-1).replaceAll("-", "/") : "");
-  return `<section class="calendar panel" aria-label="宏观事件日历"><div class="calendar-toolbar"><div><h2>宏观事件日历</h2><p class="small muted">${esc(label)}</p></div><div class="calendar-controls"><div class="segmented" role="group" aria-label="日历视图">${[
+  return `<section class="calendar panel" aria-label="宏观事件日历"><div class="calendar-toolbar"><div><h2>宏观事件日历</h2><p class="small muted">${esc(label)}</p></div><div class="calendar-controls"><label class="date-jump">跳转日期<input type="date" id="calendar-jump" value="${calendarAnchor}"></label><div class="segmented" role="group" aria-label="日历视图">${[
     ["day", "日"],
     ["week", "周"],
     ["month", "月"],
@@ -137,13 +137,13 @@ function calendarView() {
     )
     .join(
       "",
-    )}</div><div class="actions"><button data-calendar-bound="first" aria-label="最早记录日" title="最早记录日" ${!calendarData?.bounds?.first ? "disabled" : ""}>${UI.icon("first")}</button><button data-calendar-step="-1" aria-label="上一${{ day: "天", week: "周", month: "月" }[calendarMode]}" title="上一${{ day: "天", week: "周", month: "月" }[calendarMode]}">${UI.icon("left")}</button><button data-action="calendar-today">今天</button><button data-calendar-step="1" aria-label="下一${{ day: "天", week: "周", month: "月" }[calendarMode]}" title="下一${{ day: "天", week: "周", month: "月" }[calendarMode]}">${UI.icon("right")}</button><button data-calendar-bound="last" aria-label="最晚记录日" title="最晚记录日" ${!calendarData?.bounds?.last ? "disabled" : ""}>${UI.icon("last")}</button></div><label class="date-jump">跳转日期<input type="date" id="calendar-jump" value="${calendarAnchor}"></label></div></div>
+    )}</div><div class="actions"><button data-calendar-bound="first" aria-label="最早记录日" title="最早记录日" ${!calendarData?.bounds?.first ? "disabled" : ""}>${UI.icon("first")}</button><button data-calendar-step="-1" aria-label="上一${{ day: "天", week: "周", month: "月" }[calendarMode]}" title="上一${{ day: "天", week: "周", month: "月" }[calendarMode]}">${UI.icon("left")}</button><button data-action="calendar-today">今天</button><button data-calendar-step="1" aria-label="下一${{ day: "天", week: "周", month: "月" }[calendarMode]}" title="下一${{ day: "天", week: "周", month: "月" }[calendarMode]}">${UI.icon("right")}</button><button data-calendar-bound="last" aria-label="最晚记录日" title="最晚记录日" ${!calendarData?.bounds?.last ? "disabled" : ""}>${UI.icon("last")}</button></div></div></div>
     <div class="calendar-grid ${calendarMode}">${calendarMode !== "day" ? ["一", "二", "三", "四", "五", "六", "日"].map((x) => `<div class="weekday">周${x}</div>`).join("") : ""}${days
       .map((key) => {
         const rows = events.filter((e) => Display.onDay(e, key));
         return `<button class="calendar-cell ${key === today ? "today" : ""} ${calendarMode === "month" && key.slice(0, 7) !== calendarAnchor.slice(0, 7) ? "outside" : ""}" data-calendar-day="${key}" aria-pressed="${calendarSelection === key}" ${key === today ? 'aria-current="date"' : ""} aria-label="${key.replaceAll("-", "/")}，${calendarLoading ? "正在读取" : rows.length + " 个已保存事件"}" ${calendarLoading || calendarError ? "disabled" : ""}><span class="day-number">${calendarMode === "day" ? key.replaceAll("-", "/") : Number(key.slice(8))}${key === today ? "<small>今天</small>" : ""}</span><span class="day-count">${calendarLoading ? "…" : rows.length ? rows.length + " 项" : "—"}</span><span class="day-preview">${rows
           .slice(0, calendarMode === "month" ? 1 : 2)
-          .map((e) => `<span>${esc(Display.normalize(e.title))}</span>`)
+          .map((e) => `<span>${esc(Display.normalize(e.calendar_summary || e.title))}</span>`)
           .join("")}</span></button>`;
       })
       .join(
@@ -171,7 +171,7 @@ function reportView() {
   const r = report;
   if (!r) return head("事件日历", "从你的关注资产出发", generateButton());
   if (calendarReportId !== r.id) resetCalendar();
-  const events = r.events;
+  const events = r.events.filter((e) => !e.display_excluded);
   const selected =
     calendarSelection || (calendarMode === "day" ? calendarAnchor : null);
   const list = selected
@@ -205,16 +205,7 @@ function fxPanel(fx) {
     return '<div class="panel muted small">当前报告没有截止时刻前可得的 USD/CNY 快照。USD/CNH 未接入。</div>';
   const a = fx.series,
     last = a[a.length - 1];
-  const vals = a.map((x) => x.value),
-    min = Math.min(...vals),
-    max = Math.max(...vals);
-  const points = vals
-    .map(
-      (v, i) =>
-        `${(i / Math.max(1, vals.length - 1)) * 240},${60 - ((v - min) / (max - min || 1)) * 53}`,
-    )
-    .join(" ");
-  return `<div class="panel"><div class="small muted">USD / CNY · 美元兑人民币</div><div class="fxnumber">${last.value.toFixed(4)}</div><div class="small muted">最新观测 ${esc(last.date.replaceAll("-", "/"))}</div><svg class="chart" viewBox="0 0 240 65" role="img" aria-label="最近六十一个观测的美元兑人民币走势"><polyline points="${points}"/></svg><div class="fxgrid">${[
+  return `<div class="panel"><div class="small muted">USD / CNY · 美元兑人民币</div><div class="fxnumber">${last.value.toFixed(4)}</div><div class="small muted">最新观测 ${esc(last.date.replaceAll("-", "/"))}</div>${UI.fxChart(fx, report.cutoff)}<div class="fxgrid">${[
     5, 20,
   ]
     .map((n) => {
@@ -323,7 +314,7 @@ function historyView() {
       "留住当时的判断",
       "报告内容和组合快照保存后不覆盖；历史回放只读取截止时刻前已有资料。",
     ) +
-    `<div class="panel"><div class="actions"><label>回放截止时间（北京时间）<input id="replay-cutoff" type="datetime-local"></label><button data-action="replay">生成历史回放</button></div><p class="notice">已保存 ${state.feedback?.length || 0} 条评价。回放使用当前关注组合，不会补抓今天的数据；早于首次采集的时刻通常只有标记过的历史样例。</p></div><div class="panel">${state.history.map((r) => `<div class="historyrow"><div><h3>${esc(Display.dayKey(r.cutoff).replaceAll("-", "/"))} 周报</h3><span class="small muted">${esc(r.mode)} · ${r.event_count} 项 · 保存 ${date(r.created_at)}</span></div><div class="actions"><button data-report="${esc(r.id)}">打开快照</button><a href="/api/export?id=${esc(r.id)}">Markdown ↓</a></div></div>`).join("")}</div>`
+    `<div class="panel"><div class="actions replay-controls"><label>回放截止时间（北京时间）<input id="replay-cutoff" type="datetime-local"></label><button data-action="replay">生成历史回放</button></div><p class="notice">已保存 ${state.feedback?.length || 0} 条评价。回放使用当前关注组合，不会补抓今天的数据；早于首次采集的时刻通常只有标记过的历史样例。</p></div><div class="panel">${state.history.map((r) => `<div class="historyrow"><div><h3>${esc(Display.dayKey(r.cutoff).replaceAll("-", "/"))} 周报</h3><span class="small muted">${esc(r.mode)} · ${r.event_count} 项 · 保存 ${date(r.created_at)}</span></div><div class="actions"><button data-report="${esc(r.id)}">打开快照</button><a href="/api/export?id=${esc(r.id)}">Markdown ↓</a></div></div>`).join("")}</div>`
   );
 }
 function sourcesView() {
@@ -362,7 +353,7 @@ function field(label, value) {
 function detail(e) {
   selectedEvent = e;
   $("#detail-body").innerHTML =
-    `<div class="dialoghead"><div><div class="small muted">事件档案 · ${esc(e.country)} · ${esc(e.analysis_status)}</div><h2 id="detail-title">${esc(e.title)}</h2></div><button data-action="close" aria-label="关闭事件详情">✕</button></div><div class="dialogcontent">${pill(e.phase)} ${pill(e.fact_status, "gray")}<h4>事实与时间</h4><div class="facts">${field("官方日程", e.scheduled_at ? date(e.scheduled_at) : date(e.date))}${field("会期 / 生效时间", e.start_date ? e.start_date.replaceAll("-", "/") + " 至 " + e.date.replaceAll("-", "/") + "（来源当地日期）" : date(e.effective_at))}${field("公布时间", date(e.released_at))}${field("资料可得时间", date(e.known_at))}${field("实际值 / 单位", e.actual == null ? "未提供" : e.actual + " " + e.unit)}${field("数量 / 利率 / 到期量", (e.amount ?? "缺失") + " / " + (e.rate ?? "缺失") + " / " + (e.maturity ?? "缺失"))}${field("日程确认状态", e.timing_status || { minute: "精确到分钟", date: "仅日期", unknown: "待确认" }[e.precision] || "待确认")}${field("实际与预期差", e.surprise == null ? "不可计算" : e.surprise + " " + e.unit)}${field("统计期 / 口径", (e.reference || "未提供") + (e.basis ? " · " + e.basis : ""))}${field("预期类型 / 数值", e.forecast ? e.forecast.type + " · " + e.forecast.value : "无一致预期快照")}${field("预期来源 / 捕获时间", e.forecast ? e.forecast.source + " · " + date(e.forecast.captured_at) : "未提供")}</div><details data-raw><summary>查看来源原文（保留原始表述）</summary><div class="quote">${esc(e.quote)}</div></details><p class="small">${link(e.source_url, e.source_name)}</p><p class="small muted">${esc(e.source_note || "")}</p>${e.conflicting_sources ? `<h4>冲突来源</h4>${e.conflicting_sources.map((s) => `<p>${link(s.source_url, s.source_name || "来源")} · ${esc(s.quote)}</p>`).join("")}` : ""}<h4>条件解读</h4><p class="small muted">分析证据强度：${esc(e.evidence_strength || "不足")} · ${esc(e.evidence_reason || "未经因果验证的条件框架")}${e.related_weight == null ? "" : " · 已录入关联权重 " + e.related_weight + "%（仅声明范围内；不同主题不可相加）"}</p><p>${esc(e.analysis.summary)}</p>${e.analysis.paths.map((p) => `<div class="path">${tags(p.asset_ids.map((id) => report.profile.assets.find((a) => a.id === id)?.name || id))}<div>${esc(p.mechanism)}</div><div class="counter">相反条件 · ${esc(p.counter)}</div></div>`).join("")}<h4>接下来观察</h4>${e.analysis.watch.map((w) => `<p>${esc(w)}</p>`).join("") || '<p class="muted">暂无专项观察条件。</p>'}<h4>公布后的市场观察</h4>${e.market_responses.length ? e.market_responses.map((p) => `<p class="small">${esc(p.asset_id)} · ${esc(p.from)} → ${esc(p.to)} · ${pct(p.change)} · ${esc(p.adjustment)}<br>${p.source_url ? link(p.source_url, p.source_name || "行情来源") : ""}<br><span class="muted">${esc(p.note)}</span></p>`).join("") : '<p class="muted small">等待可得、口径一致的事件前后收盘数据。港股原始价格未通过除权校验时不计算变化。</p>'}${
+    `<div class="dialoghead"><div><div class="small muted">事件档案 · ${esc(e.country)} · ${esc(e.analysis_status)}</div><h2 id="detail-title">${esc(e.title)}</h2></div><button data-action="close" aria-label="关闭事件详情">✕</button></div><div class="dialogcontent">${pill(e.phase)} ${pill(e.fact_status, "gray")}<h4>事实与时间</h4><div class="facts">${field("官方日程", e.scheduled_at ? date(e.scheduled_at) : date(e.date))}${field("会期 / 生效时间", e.start_date ? e.start_date.replaceAll("-", "/") + " 至 " + e.date.replaceAll("-", "/") + "（来源当地日期）" : date(e.effective_at))}${field("公布时间", date(e.released_at))}${field("资料可得时间", date(e.known_at))}${field("实际值 / 单位", e.actual == null ? "未提供" : e.actual + " " + e.unit)}${field("数量 / 利率 / 到期量", (e.amount ?? "缺失") + " / " + (e.rate ?? "缺失") + " / " + (e.maturity ?? "缺失"))}${field("日程确认状态", e.timing_status || { minute: "精确到分钟", date: "仅日期", unknown: "待确认" }[e.precision] || "待确认")}${field("实际与预期差", e.surprise == null ? "不可计算" : e.surprise + " " + e.unit)}${field("统计期 / 口径", (e.reference || "未提供") + (e.basis ? " · " + e.basis : ""))}${field("预期类型 / 数值", e.forecast ? e.forecast.type + " · " + e.forecast.value : "无一致预期快照")}${field("预期来源 / 捕获时间", e.forecast ? e.forecast.source + " · " + date(e.forecast.captured_at) : "未提供")}</div><details data-raw><summary>查看来源正文（清洗版）</summary><div class="quote">${esc(e.quote_clean ?? e.quote)}</div><p class="small muted">已清理网页标签与工具文案；完整采集响应保存在本机，正文摘录不等于完整原文。</p></details><p class="small">${link(e.source_url, e.source_name)}</p><p class="small muted">${esc(e.source_note || "")}</p>${e.conflicting_sources ? `<h4>冲突来源</h4>${e.conflicting_sources.map((s) => `<p>${link(s.source_url, s.source_name || "来源")} · ${esc(s.quote)}</p>`).join("")}` : ""}<h4>条件解读</h4><p class="small muted">分析证据强度：${esc(e.evidence_strength || "不足")} · ${esc(e.evidence_reason || "未经因果验证的条件框架")}${e.related_weight == null ? "" : " · 已录入关联权重 " + e.related_weight + "%（仅声明范围内；不同主题不可相加）"}</p><p>${esc(e.analysis.summary)}</p>${e.analysis.paths.map((p) => `<div class="path">${tags(p.asset_ids.map((id) => report.profile.assets.find((a) => a.id === id)?.name || id))}<div>${esc(p.mechanism)}</div><div class="counter">相反条件 · ${esc(p.counter)}</div></div>`).join("")}<h4>接下来观察</h4>${e.analysis.watch.map((w) => `<p>${esc(w)}</p>`).join("") || '<p class="muted">暂无专项观察条件。</p>'}<h4>公布后的市场观察</h4>${e.market_responses.length ? e.market_responses.map((p) => `<p class="small">${esc(p.asset_id)} · ${esc(p.from)} → ${esc(p.to)} · ${pct(p.change)} · ${esc(p.adjustment)}<br>${p.source_url ? link(p.source_url, p.source_name || "行情来源") : ""}<br><span class="muted">${esc(p.note)}</span></p>`).join("") : '<p class="muted small">等待可得、口径一致的事件前后收盘数据。港股原始价格未通过除权校验时不计算变化。</p>'}${
       report.events.some((x) => x.id === e.id)
         ? `<div class="feedback"><span>评价这张卡片</span>${[
             ["useful", "有用"],
@@ -620,7 +611,7 @@ function present(root) {
   for (const node of nodes) {
     if (
       node.parentElement.closest(
-        "[data-raw],input,textarea,select,script,style,pre,code,.term",
+        "[data-raw],input,textarea,select,script,style,pre,code,svg,.term",
       )
     )
       continue;

@@ -14,6 +14,8 @@ from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 from .core import CN, dt, now, digest, sanitize_event, validate_price
+from .governance import clean_content
+_CAPTURE = threading.local()
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
@@ -107,7 +109,11 @@ def request(url, payload=None, headers=None, timeout=18):
             raw = response.read(8_000_001)
         if len(raw) > 8_000_000:
             raise SourceError("响应过大")
-        return raw.decode("utf-8", errors="replace")
+        body = raw.decode("utf-8", errors="replace")
+        capture = getattr(_CAPTURE, "capture", None)
+        if capture:
+            capture.raw(_CAPTURE.source, url, payload, body)
+        return body
     except urllib.error.HTTPError as e:
         raise SourceError("HTTP " + str(e.code)) from None
     except (urllib.error.URLError, TimeoutError, OSError):
@@ -119,7 +125,7 @@ def soup(url):
 
 
 def clean(text):
-    return BeautifulSoup(str(text or ""), "html.parser").get_text(" ", strip=True)
+    return clean_content(text)
 
 
 def tus(api, params, fields):
@@ -150,7 +156,13 @@ def tus(api, params, fields):
             )
         )
     d = x.get("data") or {}
-    return [dict(zip(d.get("fields", []), r)) for r in d.get("items", [])]
+    names, items = d.get("fields", []), d.get("items", [])
+    required = {"npr": {"pubtime", "title", "content_html"}, "news": {"datetime", "content"}, "major_news": {"pub_time", "title", "content"}}
+    if items and (not required.get(api, set()).issubset(names) or any(len(r) != len(names) for r in items)):
+        raise SourceError("Tushare " + api + " 字段结构变化")
+    if len(items) >= 1000 and getattr(_CAPTURE, "capture", None):
+        _CAPTURE.capture.issue("source", api, "possible_truncation", "单次返回至少 1000 行，需缩小窗口核验；不声明全量")
+    return [dict(zip(names, r)) for r in items]
 
 
 def base(id, title, country, url, source, quote, factors, **kw):
@@ -402,14 +414,16 @@ def pboc_events():
             if url not in links:
                 links.append(url)
     for url in links[:2]:
-        text = soup(url).get_text(" ", strip=True)
+        page = soup(url)
+        text = page.get_text(" ", strip=True)
         m = re.search(r"(20\d{2}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})", text)
         if not m:
             continue
         section = re.search(r"(根据公开市场|为保持|为维护)", text)
-        quote = (
-            text[section.start() : section.start() + 1700] if section else text[-2500:]
-        )
+        content_node = page.select_one("#zoom, .TRS_Editor, article, .article-content")
+        if not content_node:
+            raise SourceError("央行正文容器变化，暂停自动抽取")
+        quote = clean_content(str(content_node))
         out.append(
             base(
                 "pboc-omo-" + m[1],
@@ -439,6 +453,8 @@ KEYWORDS = re.compile(
 
 
 def corpus_events(api):
+    if api == "cctv_news":
+        return []
     end = dt(now()).astimezone(CN)
     yesterday = (end - timedelta(days=1)).date().strftime("%Y%m%d")
     if api == "npr":
@@ -485,6 +501,8 @@ def corpus_events(api):
                 t = datetime.fromisoformat(published).replace(tzinfo=CN)
                 kwargs.update(date=t.date().isoformat(), released_at=t.isoformat())
             except ValueError:
+                if getattr(_CAPTURE, "capture", None):
+                    _CAPTURE.capture.issue("corpus", title[:100], "invalid_published_time", "发布时间解析失败，原始行保留在响应中")
                 continue
         else:
             try:
@@ -517,12 +535,12 @@ def corpus_events(api):
                 "US" if "美联储" in combined else "CN",
                 source_url,
                 "Tushare · " + api,
-                body[:2200] or title,
+                body[:12000] or title,
                 factors,
                 **kwargs,
             )
         )
-    return out[:12]
+    return out
 
 
 def fx_data():
@@ -556,6 +574,7 @@ def fx_data():
         "quote_type": "H.10 日观测 / 延迟发布",
         "fetched_at": now(),
         "series": rows[-61:],
+        "observations": rows,
         "note": "不是 CNH，也不是人民币中间价；今日读取不代表今日报价。",
     }
 
@@ -676,7 +695,7 @@ def market_data(asset):
     return [validate_price(r) for r in out]
 
 
-def collect(assets, progress=lambda x: None):
+def collect(assets, progress=lambda x: None, capture=None):
     tasks = {
         "Fed 日历": fed_events,
         "国家统计局日历": nbs_events,
@@ -685,7 +704,7 @@ def collect(assets, progress=lambda x: None):
         "央行公告": pboc_events,
         "H.10 汇率": fx_data,
     }
-    for api in ["npr", "news", "major_news", "cctv_news"]:
+    for api in ["npr", "news", "major_news"]:
         tasks["Tushare " + api] = lambda a=api: corpus_events(a)
     for a in assets:
         tasks["行情 " + a["id"]] = lambda asset=a: market_data(asset)
@@ -693,8 +712,14 @@ def collect(assets, progress=lambda x: None):
     prices = []
     fx = None
     statuses = []
+    def run_task(name, function):
+        _CAPTURE.capture, _CAPTURE.source = capture, name
+        try:
+            return function()
+        finally:
+            _CAPTURE.capture = None
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        futures = {pool.submit(f): name for name, f in tasks.items()}
+        futures = {pool.submit(run_task, name, f): name for name, f in tasks.items()}
         for future in concurrent.futures.as_completed(futures):
             name = futures[future]
             try:

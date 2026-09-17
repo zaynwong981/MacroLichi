@@ -1,0 +1,212 @@
+"""Versioned, deterministic data governance. Raw evidence is never rewritten."""
+import gzip
+import hashlib
+import html
+import json
+import re
+import uuid
+from bs4 import BeautifulSoup
+from . import core
+
+CLEANER_VERSION = "2026-09-17.3"
+EXCLUDED_SOURCE = "cctv_news"
+
+
+def clean_content(value):
+    text = str(value or "")
+    for _ in range(2):
+        decoded = html.unescape(text)
+        if decoded == text:
+            break
+        text = decoded
+    soup = BeautifulSoup(text, "html.parser")
+    for node in soup.select("script,style,noscript,nav,footer,header,form,iframe,svg"):
+        node.decompose()
+    # Prefer an explicit article body; preserve tables, figures' text and units.
+    body = soup.select_one("article, .TRS_Editor, #zoom, .article-content") or soup
+    for node in body.find_all(["br"]):
+        node.replace_with("\n")
+    for node in body.find_all(["p", "div", "tr", "li", "h1", "h2", "h3"]):
+        node.append("\n")
+    for node in body.find_all(["td", "th"]):
+        node.append(" ")
+    lines = [re.sub(r"\s+", " ", line).strip() for line in body.get_text().splitlines()]
+    boilerplate = re.compile(r"^(打印|关闭窗口|返回顶部|分享到[：:]?|字号[：:]?[大小中 ]*|责任编辑[：:].*|网站地图|联系我们|版权所有.*)$")
+    cleaned = "\n".join(x for x in lines if x and not boilerplate.fullmatch(x))
+    # Older adapters flattened page footers into one line. Use explicit site
+    # utility markers only; never split on generic financial terms.
+    cleaned = re.split(r"打印本页|关闭窗口|网站主办单位[：:]|网站标识码[：:]|京ICP备\d", cleaned, maxsplit=1)[0]
+    return cleaned.replace("\ufeff", "").strip()
+
+
+def calendar_summary(e):
+    """Extract an evidence sentence, not an invented causal interpretation."""
+    title = clean_content(e.get("title", ""))
+    if e.get("kind") == "calendar":
+        for word, label in [("FOMC", "美联储议息会议"), ("CPI", "CPI / PPI 发布" if "PPI" in title else "CPI 发布"), ("采购经理", "PMI 发布"), ("国民经济", "国民经济数据发布"), ("Employment", "美国非农就业发布"), ("Consumer Price", "美国 CPI 发布")]:
+            if word.lower() in title.lower():
+                return label
+        return title[:36]
+    text = clean_content(e.get("quote", ""))
+    if e.get("id", "").startswith("pboc-omo-"):
+        if "7天期逆回购操作量为零" in text:
+            short = "7天逆回购操作量为零"
+        else:
+            amount = re.search(r"开展了([\d,]+)亿元(\d+)天期逆回购", text)
+            short = f"{amount[2]}天逆回购 {amount[1]}亿元" if amount else "央行公开市场操作公告"
+        overnight = re.search(r"开展了([\d,]+)亿元隔夜逆回购", text)
+        return short + (f"；隔夜 {overnight[1]}亿元" if overnight else "")
+    sentences = re.split(r"[。！？\n]", text)
+    candidates = [s.strip() for s in sentences if re.search(r"央行|逆回购|MLF|LPR|美联储|CPI|PCE|非农|降准|汇率|货币政策", s, re.I)]
+    chosen = next((s for s in candidates if 6 <= len(s) <= 70), candidates[0] if candidates else title)
+    chosen = re.sub(r"^(财联社|新华社).*?(日电|电)[，：: ]*", "", chosen)
+    chosen = re.sub(r"^[①②③④⑤⑥⑦⑧⑨⑩\d、. ]+", "", chosen)
+    chosen = re.sub(r"^\d{4}年\d{1,2}月\d{1,2}日", "", chosen)
+    chosen = chosen.removeprefix("今日")
+    return chosen[:35] + ("…" if len(chosen) > 35 else "")
+
+
+def display_event(e):
+    result = dict(e)
+    result["quote_clean"] = clean_content(e.get("quote", ""))
+    result["calendar_summary"] = calendar_summary(e)
+    result["cleaner_version"] = CLEANER_VERSION
+    result["display_excluded"] = EXCLUDED_SOURCE in e.get("source_name", "") or e.get("id", "").startswith(EXCLUDED_SOURCE + "-")
+    return result
+
+
+def initialize(store):
+    with store.connect() as c:
+        c.executescript('''
+        CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS ingest_runs(id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL, summary TEXT);
+        CREATE TABLE IF NOT EXISTS raw_objects(sha256 TEXT PRIMARY KEY, raw_bytes INTEGER NOT NULL, gzip_body BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS raw_responses(id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES ingest_runs(id), source TEXT NOT NULL, fetched_at TEXT NOT NULL, url TEXT NOT NULL, request_meta TEXT NOT NULL, sha256 TEXT NOT NULL REFERENCES raw_objects(sha256));
+        CREATE INDEX IF NOT EXISTS raw_by_run ON raw_responses(run_id,source);
+        CREATE TABLE IF NOT EXISTS event_records(event_id TEXT NOT NULL, event_version TEXT NOT NULL, cleaner_version TEXT NOT NULL, country TEXT NOT NULL, kind TEXT, event_date TEXT, known_at TEXT NOT NULL, source_name TEXT NOT NULL, source_url TEXT NOT NULL, title TEXT NOT NULL, quote_clean TEXT NOT NULL, calendar_summary TEXT NOT NULL, quality_status TEXT NOT NULL, flags TEXT NOT NULL, PRIMARY KEY(event_id,event_version,cleaner_version));
+        CREATE INDEX IF NOT EXISTS event_record_date ON event_records(event_date,country,kind);
+        CREATE INDEX IF NOT EXISTS event_record_known ON event_records(known_at);
+        CREATE TABLE IF NOT EXISTS lineage(run_id TEXT NOT NULL REFERENCES ingest_runs(id), source TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, entity_version TEXT NOT NULL, PRIMARY KEY(run_id,source,entity_type,entity_id,entity_version));
+        CREATE TABLE IF NOT EXISTS quality_issues(id INTEGER PRIMARY KEY, run_id TEXT REFERENCES ingest_runs(id), entity_type TEXT NOT NULL, entity_id TEXT, rule TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS fx_observations(pair TEXT NOT NULL, date TEXT NOT NULL, value REAL NOT NULL CHECK(value>0), available_at TEXT NOT NULL, source_url TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY(pair,date,version));
+        CREATE VIEW IF NOT EXISTS price_facts AS SELECT asset_id,date,version,json_extract(body,'$.close') AS close,json_extract(body,'$.currency') AS currency,json_extract(body,'$.adjustment') AS adjustment,json_extract(body,'$.available_at') AS available_at,json_extract(body,'$.source_name') AS source_name FROM prices;
+        ''')
+        c.execute("INSERT OR IGNORE INTO schema_migrations VALUES (1,?)", (core.now(),))
+
+
+def source_key(name):
+    return {"Federal Reserve":"Fed 日历", "国家统计局":"国家统计局日历", "中国人民银行":"央行公告", "BEA":"BEA 日历", "BLS":"BLS 日历"}.get(name, name.replace("Tushare · ", "Tushare "))
+
+
+def event_version(e):
+    return core.digest({k:v for k,v in e.items() if k not in ["known_at", "fetched_at", "version", "recorded_at"]})
+
+
+def normalize_events(store, events, run_id=None):
+    accepted = []
+    with store.connect() as c:
+        for original in events:
+            try:
+                e = core.sanitize_event(original)
+                if e.get("start_date"):
+                    from datetime import datetime
+                    datetime.strptime(e["start_date"], "%Y-%m-%d")
+                    if e.get("date") and e["start_date"] > e["date"]:
+                        raise ValueError("会期起止日期倒置")
+                d = display_event(e)
+                if not d["quote_clean"]:
+                    raise ValueError("清洗后正文为空")
+                flags = []
+                if "tushare.pro/document" in e["source_url"]:
+                    flags.append("missing_original_url")
+                if len(e["quote"]) >= 12000:
+                    flags.append("excerpt_truncated")
+                captured = c.execute("SELECT min(i.started_at) FROM lineage l JOIN ingest_runs i ON i.id=l.run_id WHERE l.entity_type='event' AND l.entity_id=? AND l.entity_version=?", (e["id"], event_version(e))).fetchone()[0]
+                if not run_id and (not captured or core.dt(captured) > core.dt(e["known_at"])):
+                    flags.append("legacy_excerpt_only")
+                if d["display_excluded"]:
+                    flags.append("excluded_source")
+                c.execute("INSERT OR IGNORE INTO event_records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                    e["id"], event_version(e), CLEANER_VERSION, e["country"], e.get("kind"), e.get("date"), e["known_at"], e["source_name"], e["source_url"], e["title"], d["quote_clean"], d["calendar_summary"], "excluded" if d["display_excluded"] else "warning" if flags else "valid", json.dumps(flags)))
+                if run_id:
+                    c.execute("INSERT OR IGNORE INTO lineage VALUES (?,?,?,?,?)", (run_id, source_key(e["source_name"]), "event", e["id"], event_version(e)))
+                if not d["display_excluded"]:
+                    accepted.append(e)
+            except (ValueError, TypeError, KeyError) as error:
+                c.execute("INSERT INTO quality_issues(run_id,entity_type,entity_id,rule,detail,created_at) VALUES (?,?,?,?,?,?)", (run_id, "event", str(original.get("id", "")), "event_validation", str(error), core.now()))
+    return accepted
+
+
+class Capture:
+    def __init__(self, store):
+        self.store = store
+        self.id = uuid.uuid4().hex
+        with store.connect() as c:
+            c.execute("INSERT INTO ingest_runs VALUES (?,?,NULL,'running',NULL)", (self.id, core.now()))
+
+    def raw(self, source, url, payload, body):
+        # Deliberately whitelist only public query parameters. No headers or tokens.
+        meta = {k: payload[k] for k in ["api_name", "params", "fields"] if payload and k in payload}
+        raw = body.encode("utf-8")
+        sha = hashlib.sha256(raw).hexdigest()
+        with self.store.connect() as c:
+            c.execute("INSERT OR IGNORE INTO raw_objects VALUES (?,?,?)", (sha, len(raw), gzip.compress(raw, mtime=0)))
+            c.execute("INSERT INTO raw_responses VALUES (?,?,?,?,?,?,?)", (uuid.uuid4().hex, self.id, source, core.now(), url, json.dumps(meta, ensure_ascii=False), sha))
+
+    def issue(self, entity_type, entity_id, rule, detail):
+        with self.store.connect() as c:
+            c.execute("INSERT INTO quality_issues(run_id,entity_type,entity_id,rule,detail,created_at) VALUES (?,?,?,?,?,?)", (self.id,entity_type,entity_id,rule,detail,core.now()))
+
+    def ingest(self, events, prices, fx, statuses):
+        accepted = normalize_events(self.store, events, self.id)
+        self.store.upsert_events(accepted)
+        valid_prices = []
+        for row in prices:
+            try:
+                valid_prices.append(core.validate_price(row))
+            except (ValueError, TypeError, KeyError) as error:
+                self.issue("price", row.get("asset_id"), "price_validation", str(error))
+        self.store.save_prices(valid_prices)
+        with self.store.connect() as c:
+            for row in valid_prices:
+                c.execute("INSERT OR IGNORE INTO lineage VALUES (?,?,?,?,?)", (self.id,"行情 " + row["asset_id"],"price",row["asset_id"]+":"+row["date"],core.price_version(row)))
+            if fx:
+                for row in fx.pop("observations", fx["series"]):
+                    try:
+                        from datetime import datetime
+                        datetime.strptime(row["date"], "%Y-%m-%d")
+                        if core.finite(row["value"]) <= 0:
+                            raise ValueError("汇率必须为正数")
+                        version = core.digest({"pair":fx["pair"], **row, "source_url":fx["source_url"]})
+                        c.execute("INSERT OR IGNORE INTO fx_observations VALUES (?,?,?,?,?,?)", (fx["pair"],row["date"],row["value"],fx["fetched_at"],fx["source_url"],version))
+                        c.execute("INSERT OR IGNORE INTO lineage VALUES (?,?,?,?,?)", (self.id,"H.10 汇率","fx",fx["pair"]+":"+row["date"],version))
+                    except (ValueError,TypeError,KeyError) as error:
+                        c.execute("INSERT INTO quality_issues(run_id,entity_type,entity_id,rule,detail,created_at) VALUES (?,?,?,?,?,?)", (self.id,"fx",row.get("date"),"fx_validation",str(error),core.now()))
+        for status in statuses:
+            if status["status"] == "error":
+                self.issue("source",status["name"],"source_failure",status["detail"])
+        summary = {"events_received":len(events),"events_accepted":len(accepted),"prices_accepted":len(valid_prices),"sources":statuses}
+        with self.store.connect() as c:
+            issues = c.execute("SELECT count(*) FROM quality_issues WHERE run_id=?",(self.id,)).fetchone()[0]
+            summary["quality_issues"] = issues
+            c.execute("UPDATE ingest_runs SET ended_at=?,status=?,summary=? WHERE id=?", (core.now(),"partial" if issues else "complete",json.dumps(summary,ensure_ascii=False),self.id))
+        return summary
+
+    def fail(self, error_type):
+        with self.store.connect() as c:
+            c.execute("UPDATE ingest_runs SET ended_at=?,status='failed',summary=? WHERE id=? AND status='running'", (core.now(),json.dumps({"error_type":error_type}),self.id))
+
+
+def profile(store):
+    with store.connect() as c:
+        tables = ["events", "event_records", "prices", "fx_observations", "reports", "ingest_runs", "raw_responses", "raw_objects", "quality_issues"]
+        result = {"at":core.now(),"counts":{t:c.execute("SELECT count(*) FROM "+t).fetchone()[0] for t in tables},"sqlite_bytes":store.path.stat().st_size}
+        result["raw_sizes"] = dict(c.execute("SELECT coalesce(sum(raw_bytes),0) AS decoded_bytes,coalesce(sum(length(gzip_body)),0) AS gzip_bytes FROM raw_objects").fetchone())
+        result["event_quality"] = [dict(r) for r in c.execute("SELECT quality_status,count(*) AS count FROM event_records GROUP BY quality_status")]
+        result["fx_range"] = dict(c.execute("SELECT min(date) AS first,max(date) AS last,count(*) AS count FROM fx_observations").fetchone())
+        result["integrity"] = c.execute("PRAGMA integrity_check").fetchone()[0]
+        result["foreign_key_issues"] = len(c.execute("PRAGMA foreign_key_check").fetchall())
+        result["last_run"] = dict(c.execute("SELECT id,started_at,ended_at,status,summary FROM ingest_runs ORDER BY started_at DESC LIMIT 1").fetchone() or {})
+        if result["last_run"]:
+            result["last_run"]["summary"] = json.loads(result["last_run"]["summary"] or "{}")
+    return result

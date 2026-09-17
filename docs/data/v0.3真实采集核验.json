@@ -1,0 +1,157 @@
+{
+  "at": "2026-09-17T03:51:10.005570+00:00",
+  "counts": {
+    "events": 173,
+    "event_records": 519,
+    "prices": 3421,
+    "fx_observations": 6694,
+    "reports": 11,
+    "ingest_runs": 2,
+    "raw_responses": 24,
+    "raw_objects": 19,
+    "quality_issues": 2
+  },
+  "sqlite_bytes": 8708096,
+  "raw_sizes": {
+    "decoded_bytes": 5980725,
+    "gzip_bytes": 690684
+  },
+  "event_quality": [
+    {
+      "quality_status": "excluded",
+      "count": 9
+    },
+    {
+      "quality_status": "valid",
+      "count": 12
+    },
+    {
+      "quality_status": "warning",
+      "count": 498
+    }
+  ],
+  "fx_range": {
+    "first": "2000-01-03",
+    "last": "2026-09-11",
+    "count": 6694
+  },
+  "integrity": "ok",
+  "foreign_key_issues": 0,
+  "last_run": {
+    "id": "5aebe082ddf34684a950a4cb10a10228",
+    "started_at": "2026-09-17T03:18:17.089720+00:00",
+    "ended_at": "2026-09-17T03:18:20.062387+00:00",
+    "status": "partial",
+    "summary": {
+      "events_received": 111,
+      "events_accepted": 111,
+      "prices_accepted": 85,
+      "sources": [
+        {
+          "name": "国家统计局日历",
+          "status": "ok",
+          "count": 33,
+          "checked_at": "2026-09-17T03:18:18.108390+00:00",
+          "detail": "读取成功；未代表完整性或语义核验"
+        },
+        {
+          "name": "BLS 日历",
+          "status": "error",
+          "count": 0,
+          "checked_at": "2026-09-17T03:18:18.307871+00:00",
+          "detail": "HTTP 403"
+        },
+        {
+          "name": "Fed 日历",
+          "status": "ok",
+          "count": 54,
+          "checked_at": "2026-09-17T03:18:18.382473+00:00",
+          "detail": "读取成功；未代表完整性或语义核验"
+        },
+        {
+          "name": "Tushare npr",
+          "status": "empty",
+          "count": 0,
+          "checked_at": "2026-09-17T03:18:18.502886+00:00",
+          "detail": "读取成功；未代表完整性或语义核验"
+        },
+        {
+          "name": "Tushare news",
+          "status": "ok",
+          "count": 8,
+          "checked_at": "2026-09-17T03:18:18.610627+00:00",
+          "detail": "读取成功；未代表完整性或语义核验"
+        },
+        {
+          "name": "央行公告",
+          "status": "ok",
+          "count": 2,
+          "checked_at": "2026-09-17T03:18:18.664124+00:00",
+          "detail": "读取成功；未代表完整性或语义核验"
+        },
+        {
+          "name": "行情 600036.SH",
+          "status": "ok",
+          "count": 85,
+          "checked_at": "2026-09-17T03:18:18.952892+00:00",
+          "detail": "使用 Tushare daily；"
+        },
+        {
+          "name": "Tushare major_news",
+          "status": "ok",
+          "count": 5,
+          "checked_at": "2026-09-17T03:18:19.334003+00:00",
+          "detail": "读取成功；未代表完整性或语义核验"
+        },
+        {
+          "name": "BEA 日历",
+          "status": "ok",
+          "count": 9,
+          "checked_at": "2026-09-17T03:18:19.392337+00:00",
+          "detail": "读取成功；未代表完整性或语义核验"
+        },
+        {
+          "name": "H.10 汇率",
+          "status": "ok",
+          "count": 61,
+          "checked_at": "2026-09-17T03:18:19.975236+00:00",
+          "detail": "读取成功；未代表完整性或语义核验"
+        }
+      ],
+      "quality_issues": 1
+    }
+  },
+  "raw_corrupt": 0,
+  "empty_clean": 0,
+  "lineage_missing": 0,
+  "cleaner_versions": [
+    {
+      "cleaner_version": "2026-09-17.1",
+      "count": 173
+    },
+    {
+      "cleaner_version": "2026-09-17.2",
+      "count": 173
+    },
+    {
+      "cleaner_version": "2026-09-17.3",
+      "count": 173
+    }
+  ],
+  "latest_quality": [
+    {
+      "quality_status": "excluded",
+      "count": 3
+    },
+    {
+      "quality_status": "valid",
+      "count": 4
+    },
+    {
+      "quality_status": "warning",
+      "count": 166
+    }
+  ],
+  "export_restore": "passed: hashes, integrity, foreign keys, all table counts",
+  "data_directory_bytes": 87690043
+}

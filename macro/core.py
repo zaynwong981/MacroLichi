@@ -8,8 +8,8 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-VERSION = "0.2.1"
-RULE_VERSION = "2026-09-11.2"
+VERSION = "0.3.0"
+RULE_VERSION = "2026-09-17.3"
 UTC = timezone.utc
 CN = ZoneInfo("Asia/Shanghai")
 FACTORS = ["中国利率", "中国需求", "美元利率", "人民币汇率", "风险偏好"]
@@ -355,3 +355,8 @@ def in_window(event, cutoff):
         <= event["date"]
         <= (cutoff + timedelta(days=7)).astimezone(zone).date().isoformat()
     )
+
+
+def price_version(row):
+    """Observation refreshes are not new price facts; source/adjustments remain material."""
+    return digest({k:v for k,v in row.items() if k not in ["available_at", "fallback_note"]})

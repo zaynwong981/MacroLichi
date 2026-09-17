@@ -2,10 +2,10 @@
 const UI = (() => {
   const paths = {
     report: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4m8-4v4M4 11h16m-12 4h3m2 0h3"/>',
-    assets: '<path d="M4 20V10h4v10m4 0V4h4v16m4 0H2"/>',
+    assets: '<path d="M12 2v20m5-16H9a4 4 0 0 0 0 8h6a4 4 0 0 1 0 8H6"/>',
     history: '<path d="M3 10a9 9 0 1 1 2 8M3 4v6h6m3-4v7l4 2"/>',
     sources: '<path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8m-8 4h8"/>',
-    settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="16" cy="17" r="3"/>',
+    settings: '<path d="m9 3 1-2h4l1 2 2 1 2-.2 2 3-1 2v3l1 2-2 3-2-.2-2 1-1 2h-4l-1-2-2-1-2 .2-2-3 1-2v-3L3 7l2-3 2 .2z" transform="translate(0 1)"/><circle cx="12" cy="11" r="3"/>',
     left: '<path d="m15 5-7 7 7 7"/>',
     right: '<path d="m9 5 7 7-7 7"/>',
     first: '<path d="M5 5v14m13-14-7 7 7 7"/>',
@@ -141,5 +141,48 @@ const UI = (() => {
     window.scrollTo({top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
     document.querySelector("#main").focus({preventScroll: true});
   });
-  return {icon, country, enhanceSelects};
+  function fxChart(fx, cutoff) {
+    const end = Display.dayKey(cutoff), start = Display.shiftDay(end, -29);
+    const byDay = new Map(fx.series.map((r) => [r.date, r.value]));
+    const days = Array.from({length:30}, (_,i) => ({date:Display.shiftDay(start,i), value:byDay.get(Display.shiftDay(start,i))}));
+    const observed = days.filter((r) => Number.isFinite(r.value));
+    if (!observed.length) return '<p class="muted small">近 30 天没有可得汇率观测。</p>';
+    const values = observed.map((r) => r.value);
+    const pad = Math.max((Math.max(...values)-Math.min(...values))*.15, .002);
+    const min = Math.min(...values)-pad, max = Math.max(...values)+pad;
+    const x = (i) => 58+i/29*266, y = (v) => 144-(v-min)/(max-min)*108;
+    const points = days.flatMap((r,i) => Number.isFinite(r.value) ? [`${x(i)},${y(r.value)}`] : []).join(' ');
+    const ticks = [0,1,2].map((i) => {const v=min+(max-min)*i/2;return `<line x1="58" x2="324" y1="${y(v)}" y2="${y(v)}" class="fx-gridline"/><text x="52" y="${y(v)+4}" text-anchor="end">${v.toFixed(4)}</text>`;}).join('');
+    const labels = [0,14,29].map((i) => `<text x="${x(i)}" y="164" text-anchor="${i===0?'start':i===29?'end':'middle'}">${days[i].date.slice(5).replace('-','/')}</text>`).join('');
+    return `<div class="fx-interactive"><div class="small muted">近 30 天 · 人民币 / 美元</div><div class="fx-plot"><svg viewBox="0 0 340 180" aria-label="${start} 至 ${end} 美元兑人民币日观测，空缺日不填补" role="img"><text x="58" y="19">USD/CNY</text>${ticks}<path d="M58 30V144H324" class="fx-axis"/><polyline points="${points}" class="fx-line"/>${labels}</svg><div class="fx-hit-grid">${days.map((r,i) => `<button type="button" data-fx-day="${r.date}" data-fx-value="${Number.isFinite(r.value)?r.value.toFixed(4):'无发布数据'}" tabindex="${i===29?0:-1}" aria-label="${r.date} ${Number.isFinite(r.value)?r.value.toFixed(4):'无发布数据'}"></button>`).join('')}</div></div><div class="fx-inspect" role="status">悬浮、点击或用方向键查看每日数值</div><p class="small muted">以报告截止日为终点；周末、假日及尚未发布的日期显示无数据，折线仅连接已有观测。</p></div>`;
+  }
+  function inspectFx(target) {
+    const item = target.closest('[data-fx-day]');
+    if (!item) return;
+    const chart = item.closest('.fx-interactive');
+    chart.querySelector('.fx-inspect').classList.add('visible');
+    chart.querySelector('.fx-inspect').textContent = item.dataset.fxDay.replaceAll('-', '/') + ' · ' + item.dataset.fxValue;
+    chart.querySelectorAll('[data-fx-day]').forEach((b) => {b.classList.toggle('selected', b===item); b.tabIndex=b===item?0:-1;});
+  }
+  document.addEventListener('pointerout', (e) => {
+    const chart=e.target.closest('.fx-interactive');
+    if (chart && !chart.contains(e.relatedTarget)) chart.querySelector('.fx-inspect').classList.remove('visible');
+  });
+  document.addEventListener('pointerover', (e) => inspectFx(e.target));
+  document.addEventListener('focusin', (e) => inspectFx(e.target));
+  document.addEventListener('click', (e) => inspectFx(e.target));
+  document.addEventListener('keydown', (e) => {
+    const item=e.target.closest('[data-fx-day]');
+    if (item && ['ArrowLeft','ArrowRight'].includes(e.key)) {
+      e.preventDefault();
+      (e.key==='ArrowLeft'?item.previousElementSibling:item.nextElementSibling)?.focus();
+    }
+  });
+  const clock = document.querySelector('.localbadge');
+  function updateClock() {
+    clock.textContent = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date()) + ' (GMT+8)';
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+  return {icon, country, enhanceSelects, fxChart};
 })();

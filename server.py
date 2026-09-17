@@ -98,7 +98,7 @@ def handler_for(service, port):
                             + '.md"'
                         },
                     )
-                return self.send(200, r)
+                return self.send(200, service.display_report(r))
             if url.path == "/api/versions":
                 return self.send(
                     200, service.store.events().get(q.get("id", [""])[0], [])
