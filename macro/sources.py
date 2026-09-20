@@ -1,6 +1,7 @@
 """Bounded public-source adapters and HTTPS provider clients."""
 
 import concurrent.futures
+import gzip
 import json
 import os
 import re
@@ -8,7 +9,7 @@ import time
 import threading
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
@@ -93,7 +94,10 @@ def request(url, payload=None, headers=None, timeout=18):
         or parsed.port not in (None, 443)
     ):
         raise SourceError("来源地址不在允许列表")
-    h = {"User-Agent": "Mozilla/5.0 MacroEventAgent/0.1"}
+    h = {
+        "User-Agent": "Mozilla/5.0 MacroEventAgent/0.1",
+        "Accept-Encoding": "gzip",
+    }
     h.update(headers or {})
     if payload is not None:
         h["Content-Type"] = "application/json"
@@ -103,16 +107,25 @@ def request(url, payload=None, headers=None, timeout=18):
         headers=h,
     )
     try:
+        max_bytes = 32_000_000 if parsed.hostname == "api.tushare.pro" else 8_000_000
         with urllib.request.build_opener(NoRedirect).open(
             req, timeout=timeout
         ) as response:
-            raw = response.read(8_000_001)
-        if len(raw) > 8_000_000:
+            raw = response.read(max_bytes + 1)
+            encoding = response.headers.get("Content-Encoding", "").lower()
+        if encoding == "gzip":
+            try:
+                raw = gzip.decompress(raw)
+            except (OSError, EOFError):
+                raise SourceError("压缩响应解码失败") from None
+        if len(raw) > max_bytes:
             raise SourceError("响应过大")
         body = raw.decode("utf-8", errors="replace")
         capture = getattr(_CAPTURE, "capture", None)
         if capture:
-            capture.raw(_CAPTURE.source, url, payload, body)
+            _CAPTURE.last_raw_response_id = capture.raw(
+                _CAPTURE.source, url, payload, body
+            )
         return body
     except urllib.error.HTTPError as e:
         raise SourceError("HTTP " + str(e.code)) from None
@@ -162,7 +175,30 @@ def tus(api, params, fields):
         raise SourceError("Tushare " + api + " 字段结构变化")
     if len(items) >= 1000 and getattr(_CAPTURE, "capture", None):
         _CAPTURE.capture.issue("source", api, "possible_truncation", "单次返回至少 1000 行，需缩小窗口核验；不声明全量")
-    return [dict(zip(names, r)) for r in items]
+    response_id = getattr(_CAPTURE, "last_raw_response_id", None)
+    rows = [
+        {
+            **dict(zip(names, row)),
+            "_raw_response_id": response_id,
+            "_raw_position": position,
+        }
+        for position, row in enumerate(items)
+    ]
+    capture = getattr(_CAPTURE, "capture", None)
+    if capture and response_id:
+        for row in rows:
+            material = {k: v for k, v in row.items() if not k.startswith("_")}
+            row_hash = digest(material)
+            capture.row(
+                response_id,
+                getattr(_CAPTURE, "source", "Tushare " + api),
+                api + ":" + row_hash,
+                row_hash,
+                "corpus_row" if api in {"npr", "news", "major_news"} else "market_row",
+                None,
+                row["_raw_position"],
+            )
+    return rows
 
 
 def base(id, title, country, url, source, quote, factors, **kw):
@@ -361,7 +397,9 @@ def bea_events():
         )
     if not out:
         raise SourceError("未解析到 BEA 日程")
-    return out
+    # The BEA table repeats some releases in more than one table section.
+    # The intended grain is one indicator and scheduled timestamp.
+    return list({(e["title"], e["scheduled_at"]): e for e in out}.values())
 
 
 def bls_events():
@@ -402,46 +440,90 @@ def bls_events():
     return out
 
 
-def pboc_events():
-    s = soup(PBOC)
-    links = []
-    out = []
+def pboc_page_url(page=1):
+    return PBOC if page == 1 else urljoin(PBOC, f"17081-{page}.html")
+
+
+def pboc_page_entries(page=1):
+    url = pboc_page_url(page)
+    s = soup(url)
+    text = s.get_text(" ", strip=True)
+    total_match = re.search(r"当前页:\s*\d+\s*/\s*(\d+)", text)
+    total_pages = int(total_match[1]) if total_match else page
+    entries = []
+    seen = set()
     for a in s.select("a[href]"):
-        if "公开市场业务交易公告" in a.get_text() and re.search(
-            r"第\d+号", a.get_text()
-        ):
-            url = urljoin(PBOC, a["href"])
-            if url not in links:
-                links.append(url)
-    for url in links[:2]:
-        page = soup(url)
-        text = page.get_text(" ", strip=True)
-        m = re.search(r"(20\d{2}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})", text)
-        if not m:
+        title = a.get_text(" ", strip=True)
+        if "公开市场业务交易公告" not in title or not re.search(r"第\d+号", title):
             continue
-        section = re.search(r"(根据公开市场|为保持|为维护)", text)
-        content_node = page.select_one("#zoom, .TRS_Editor, article, .article-content")
-        if not content_node:
-            raise SourceError("央行正文容器变化，暂停自动抽取")
-        quote = clean_content(str(content_node))
-        out.append(
-            base(
-                "pboc-omo-" + m[1],
-                "央行公开市场操作",
-                "CN",
-                url,
-                "中国人民银行",
-                quote,
-                ["中国利率"],
-                date=m[1],
-                released_at=m[1] + "T" + m[2] + "+08:00",
-                kind="policy",
-                rate=None,
-                maturity=None,
-                amount=0 if "操作量为零" in quote else None,
-                reference=m[1],
-            )
+        detail_url = urljoin(PBOC, a["href"])
+        if detail_url in seen:
+            continue
+        seen.add(detail_url)
+        container_text = a.parent.parent.get_text(" ", strip=True) if a.parent else title
+        date_match = re.search(r"20\d{2}-\d{2}-\d{2}", container_text)
+        entries.append(
+            {
+                "title": title,
+                "url": detail_url,
+                "list_date": date_match[0] if date_match else None,
+            }
         )
+    if not entries:
+        raise SourceError("央行公告列表结构变化")
+    return entries, total_pages
+
+
+def pboc_detail_event(entry):
+    page = soup(entry["url"])
+    text = page.get_text(" ", strip=True)
+    m = re.search(r"(20\d{2}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})", text)
+    if not m and entry.get("list_date"):
+        m = re.match(r"(20\d{2}-\d{2}-\d{2})", entry["list_date"])
+        published_time = "00:00:00"
+    else:
+        published_time = m[2] if m else None
+    if not m or not published_time:
+        raise SourceError("央行公告发布时间结构变化")
+    content_node = page.select_one("#zoom, .TRS_Editor, article, .article-content")
+    if not content_node:
+        raise SourceError("央行正文容器变化，暂停自动抽取")
+    quote = clean_content(str(content_node))
+    event = base(
+        "pboc-omo-" + m[1],
+        "央行公开市场操作",
+        "CN",
+        entry["url"],
+        "中国人民银行",
+        quote,
+        ["中国利率"],
+        date=m[1],
+        released_at=m[1] + "T" + published_time + "+08:00",
+        kind="policy",
+        rate=None,
+        maturity=None,
+        amount=0 if "操作量为零" in quote else None,
+        reference=m[1],
+    )
+    event["first_observed_at"] = event["known_at"]
+    capture = getattr(_CAPTURE, "capture", None)
+    response_id = getattr(_CAPTURE, "last_raw_response_id", None)
+    if capture and response_id:
+        capture.row(
+            response_id,
+            "央行公告",
+            event["id"],
+            digest({"url": entry["url"], "quote": quote}),
+            "event",
+            event["id"],
+            0,
+        )
+    return event
+
+
+def pboc_events():
+    entries, _ = pboc_page_entries(1)
+    out = [pboc_detail_event(entry) for entry in entries[:2]]
     if not out:
         raise SourceError("未读取到当期央行公告")
     return out
@@ -452,14 +534,27 @@ KEYWORDS = re.compile(
 )
 
 
-def corpus_events(api):
+def _window_datetime(value, default):
+    if value is None:
+        return default
+    if isinstance(value, datetime):
+        return value.astimezone(CN) if value.tzinfo else value.replace(tzinfo=CN)
+    parsed = datetime.fromisoformat(str(value))
+    return parsed.astimezone(CN) if parsed.tzinfo else parsed.replace(tzinfo=CN)
+
+
+def corpus_events(api, start=None, end=None, return_stats=False):
     if api == "cctv_news":
         return []
-    end = dt(now()).astimezone(CN)
+    end = _window_datetime(end, dt(now()).astimezone(CN) if end is None else None)
+    default_delta = timedelta(days=7) if api == "npr" else timedelta(hours=6)
+    start = _window_datetime(start, end - default_delta)
+    if start >= end:
+        raise ValueError("语料窗口起点必须早于终点")
     yesterday = (end - timedelta(days=1)).date().strftime("%Y%m%d")
     if api == "npr":
         params = {
-            "start_date": (end - timedelta(days=7)).strftime("%Y-%m-%d 00:00:00"),
+            "start_date": start.strftime("%Y-%m-%d %H:%M:%S"),
             "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
         }
         fields = "pubtime,title,url,content_html,pcode,puborg,ptype"
@@ -467,7 +562,7 @@ def corpus_events(api):
     elif api == "news":
         params = {
             "src": "cls",
-            "start_date": (end - timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S"),
+            "start_date": start.strftime("%Y-%m-%d %H:%M:%S"),
             "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
         }
         fields = "datetime,title,content"
@@ -475,7 +570,7 @@ def corpus_events(api):
     elif api == "major_news":
         params = {
             "src": "新浪财经",
-            "start_date": (end - timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S"),
+            "start_date": start.strftime("%Y-%m-%d %H:%M:%S"),
             "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
         }
         fields = "title,content,pub_time,src"
@@ -498,7 +593,8 @@ def corpus_events(api):
         kwargs = {"kind": "news", "reference": "以原发布材料为准"}
         if published:
             try:
-                t = datetime.fromisoformat(published).replace(tzinfo=CN)
+                t = datetime.fromisoformat(published)
+                t = t.astimezone(CN) if t.tzinfo else t.replace(tzinfo=CN)
                 kwargs.update(date=t.date().isoformat(), released_at=t.isoformat())
             except ValueError:
                 if getattr(_CAPTURE, "capture", None):
@@ -528,9 +624,17 @@ def corpus_events(api):
             if re.search("美联储|非农|PCE", combined, re.I)
             else ["中国利率", "中国需求"]
         )
-        out.append(
-            base(
-                api + "-" + digest(title + str(kwargs.get("date"))),
+        identity = {
+            "api": api,
+            "published_at": kwargs.get("released_at") or kwargs.get("date"),
+            "source": r.get("src") or "",
+            "url": original or "",
+            "title": title,
+            "content_hash": digest(body),
+        }
+        event_id = api + "-" + digest(identity)
+        event = base(
+                event_id,
                 title,
                 "US" if "美联储" in combined else "CN",
                 source_url,
@@ -539,8 +643,22 @@ def corpus_events(api):
                 factors,
                 **kwargs,
             )
-        )
-    return out
+        event["first_observed_at"] = event["known_at"]
+        out.append(event)
+        capture = getattr(_CAPTURE, "capture", None)
+        response_id = r.get("_raw_response_id")
+        if capture and response_id:
+            capture.row(
+                response_id=response_id,
+                source="Tushare " + api,
+                row_key=event_id,
+                row_hash=digest({k: v for k, v in r.items() if not k.startswith("_")}),
+                entity_type="event",
+                entity_id=event_id,
+                position=int(r.get("_raw_position", 0)),
+            )
+    stats = {"raw_rows": len(rows), "standard_rows": len(out)}
+    return (out, stats) if return_stats else out
 
 
 def fx_data():
@@ -579,10 +697,11 @@ def fx_data():
     }
 
 
-def yahoo_prices(asset):
+def yahoo_prices(asset, start=None, end=None):
     from urllib.parse import quote
 
-    end = dt(now()).astimezone(CN)
+    end = _window_datetime(end, dt(now()).astimezone(CN) if end is None else None)
+    start = _window_datetime(start, end - timedelta(days=183))
     out = []
     symbol = (
         (str(int(asset["id"].split(".")[0])).zfill(4) + ".HK")
@@ -590,21 +709,20 @@ def yahoo_prices(asset):
         else asset["id"]
     )
     # Public supplementary source, explicitly identified; never claim Tushare authorization.
-    from urllib.parse import quote
-
+    period1 = int(start.astimezone(timezone.utc).timestamp())
+    period2 = int((end + timedelta(days=1)).astimezone(timezone.utc).timestamp())
     url = (
         "https://query1.finance.yahoo.com/v8/finance/chart/"
         + quote(symbol, safe="")
-        + "?range=6mo&interval=1d&events=div%2Csplits"
+        + f"?period1={period1}&period2={period2}&interval=1d&events=div%2Csplits"
     )
     x = json.loads(request(url))["chart"]["result"][0]
-    q = x["indicators"]["quote"][0]
     adjusted = (x["indicators"].get("adjclose") or [{}])[0].get("adjclose", [])
     tz = ZoneInfo(x["meta"].get("exchangeTimezoneName", "America/New_York"))
     for i, ts in enumerate(x.get("timestamp", [])):
         date = datetime.fromtimestamp(ts, tz).date()
         close_at = datetime.combine(date, datetime.min.time(), tz).replace(hour=16)
-        if close_at > end:
+        if date < start.date() or date > end.date():
             continue
         value = adjusted[i] if i < len(adjusted) else None
         if value is None:
@@ -626,15 +744,28 @@ def yahoo_prices(asset):
         )
     if not out:
         raise SourceError("公开补充未返回有效行情")
+    capture = getattr(_CAPTURE, "capture", None)
+    response_id = getattr(_CAPTURE, "last_raw_response_id", None)
+    if capture and response_id:
+        for position, row in enumerate(out):
+            capture.row(
+                response_id,
+                getattr(_CAPTURE, "source", "行情 " + asset["id"]),
+                asset["id"] + ":" + row["date"],
+                digest({k: v for k, v in row.items() if k != "available_at"}),
+                "price",
+                asset["id"] + ":" + row["date"],
+                position,
+            )
     return [validate_price(r) for r in out]
 
 
-def market_data(asset):
-    end = dt(now()).astimezone(CN)
-    start = end - timedelta(days=120)
+def market_data(asset, start=None, end=None):
+    end = _window_datetime(end, dt(now()).astimezone(CN) if end is None else None)
+    start = _window_datetime(start, end - timedelta(days=120))
     out = []
     if asset["market"] == "US":
-        return yahoo_prices(asset)
+        return yahoo_prices(asset, start, end)
     else:
         api = "daily" if asset["market"] == "A" else "hk_daily"
         args = {
@@ -651,7 +782,7 @@ def market_data(asset):
                     _HK_RETRY_AFTER = time.monotonic() + 3600
                     rows = tus(api, args, "ts_code,trade_date,close")
             except SourceError as error:
-                fallback = yahoo_prices(asset)
+                fallback = yahoo_prices(asset, start, end)
                 for p in fallback:
                     p["fallback_note"] = str(error)
                 return fallback
@@ -676,8 +807,7 @@ def market_data(asset):
                 continue
             f = factor.get(r["trade_date"])
             value = float(r["close"]) * (f / last_factor if f and last_factor else 1)
-            out.append(
-                {
+            price = {
                     "asset_id": asset["id"],
                     "date": date.isoformat(),
                     "close": value,
@@ -689,7 +819,19 @@ def market_data(asset):
                     + ("27" if api == "daily" else "192"),
                     "source_name": "Tushare " + api,
                 }
-            )
+            out.append(price)
+            capture = getattr(_CAPTURE, "capture", None)
+            response_id = r.get("_raw_response_id")
+            if capture and response_id:
+                capture.row(
+                    response_id,
+                    getattr(_CAPTURE, "source", "行情 " + asset["id"]),
+                    asset["id"] + ":" + price["date"],
+                    digest({k: v for k, v in r.items() if not k.startswith("_")}),
+                    "price",
+                    asset["id"] + ":" + price["date"],
+                    int(r.get("_raw_position", 0)),
+                )
     if not out:
         raise SourceError("未取得有效收盘行情")
     return [validate_price(r) for r in out]

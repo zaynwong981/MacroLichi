@@ -48,9 +48,9 @@ def main():
         directory.mkdir(parents=True)
         os.chmod(directory, 0o700)
         import hashlib
-        manifest = {'schema_version':1,'created_at':core.now(),'files':{}}
+        manifest = {'schema_version':2,'created_at':core.now(),'files':{}}
         with service.store.connect() as c:
-            tables = ['events','event_records','prices','fx_observations','ingest_runs','raw_responses','lineage','quality_issues']
+            tables = ['events','event_records','prices','fx_observations','ingest_runs','raw_responses','raw_rows','lineage','quality_issues','backfill_jobs','backfill_chunks']
             for table in tables:
                 file = directory / (table + '.jsonl')
                 with file.open('w') as handle:

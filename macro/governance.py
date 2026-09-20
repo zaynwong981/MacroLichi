@@ -89,9 +89,28 @@ def initialize(store):
         CREATE TABLE IF NOT EXISTS lineage(run_id TEXT NOT NULL REFERENCES ingest_runs(id), source TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, entity_version TEXT NOT NULL, PRIMARY KEY(run_id,source,entity_type,entity_id,entity_version));
         CREATE TABLE IF NOT EXISTS quality_issues(id INTEGER PRIMARY KEY, run_id TEXT REFERENCES ingest_runs(id), entity_type TEXT NOT NULL, entity_id TEXT, rule TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS fx_observations(pair TEXT NOT NULL, date TEXT NOT NULL, value REAL NOT NULL CHECK(value>0), available_at TEXT NOT NULL, source_url TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY(pair,date,version));
-        CREATE VIEW IF NOT EXISTS price_facts AS SELECT asset_id,date,version,json_extract(body,'$.close') AS close,json_extract(body,'$.currency') AS currency,json_extract(body,'$.adjustment') AS adjustment,json_extract(body,'$.available_at') AS available_at,json_extract(body,'$.source_name') AS source_name FROM prices;
+        CREATE TABLE IF NOT EXISTS raw_rows(response_id TEXT NOT NULL REFERENCES raw_responses(id), source TEXT NOT NULL, row_key TEXT NOT NULL, row_hash TEXT NOT NULL, position INTEGER NOT NULL, entity_type TEXT, entity_id TEXT, PRIMARY KEY(response_id,position));
+        CREATE INDEX IF NOT EXISTS raw_row_entity ON raw_rows(entity_type,entity_id);
+        CREATE TABLE IF NOT EXISTS backfill_jobs(id TEXT PRIMARY KEY, scope_code TEXT NOT NULL, scope_json TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, summary TEXT);
+        CREATE TABLE IF NOT EXISTS backfill_chunks(job_id TEXT NOT NULL REFERENCES backfill_jobs(id), source TEXT NOT NULL, target TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, raw_rows INTEGER NOT NULL DEFAULT 0, standard_rows INTEGER NOT NULL DEFAULT 0, distinct_rows INTEGER NOT NULL DEFAULT 0, started_at TEXT, completed_at TEXT, error TEXT, request_meta TEXT NOT NULL, PRIMARY KEY(job_id,source,target,start_date,end_date));
+        CREATE INDEX IF NOT EXISTS backfill_chunk_status ON backfill_chunks(job_id,status,source);
+        DROP VIEW IF EXISTS price_facts;
+        CREATE VIEW price_facts AS
+        SELECT p.asset_id,p.date,p.version,json_extract(p.body,'$.close') AS close,
+               json_extract(p.body,'$.currency') AS currency,
+               json_extract(p.body,'$.adjustment') AS adjustment,
+               json_extract(p.body,'$.available_at') AS available_at,
+               json_extract(p.body,'$.source_name') AS source_name
+        FROM prices p
+        WHERE p.rowid=(
+          SELECT max(p2.rowid) FROM prices p2
+          WHERE p2.asset_id=p.asset_id AND p2.date=p.date
+            AND coalesce(json_extract(p2.body,'$.source_name'),'')=coalesce(json_extract(p.body,'$.source_name'),'')
+            AND json_extract(p2.body,'$.adjustment')=json_extract(p.body,'$.adjustment')
+        );
         ''')
         c.execute("INSERT OR IGNORE INTO schema_migrations VALUES (1,?)", (core.now(),))
+        c.execute("INSERT OR IGNORE INTO schema_migrations VALUES (2,?)", (core.now(),))
 
 
 def source_key(name):
@@ -149,9 +168,22 @@ class Capture:
         meta = {k: payload[k] for k in ["api_name", "params", "fields"] if payload and k in payload}
         raw = body.encode("utf-8")
         sha = hashlib.sha256(raw).hexdigest()
+        response_id = uuid.uuid4().hex
         with self.store.connect() as c:
             c.execute("INSERT OR IGNORE INTO raw_objects VALUES (?,?,?)", (sha, len(raw), gzip.compress(raw, mtime=0)))
-            c.execute("INSERT INTO raw_responses VALUES (?,?,?,?,?,?,?)", (uuid.uuid4().hex, self.id, source, core.now(), url, json.dumps(meta, ensure_ascii=False), sha))
+            c.execute("INSERT INTO raw_responses VALUES (?,?,?,?,?,?,?)", (response_id, self.id, source, core.now(), url, json.dumps(meta, ensure_ascii=False), sha))
+        return response_id
+
+    def row(self, response_id, source, row_key, row_hash, entity_type, entity_id, position):
+        with self.store.connect() as c:
+            c.execute(
+                """INSERT INTO raw_rows VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT(response_id,position) DO UPDATE SET
+                  row_key=excluded.row_key,row_hash=excluded.row_hash,
+                  entity_type=excluded.entity_type,
+                  entity_id=coalesce(excluded.entity_id,raw_rows.entity_id)""",
+                (response_id, source, row_key, row_hash, position, entity_type, entity_id),
+            )
 
     def issue(self, entity_type, entity_id, rule, detail):
         with self.store.connect() as c:
@@ -199,7 +231,7 @@ class Capture:
 
 def profile(store):
     with store.connect() as c:
-        tables = ["events", "event_records", "prices", "fx_observations", "reports", "ingest_runs", "raw_responses", "raw_objects", "quality_issues"]
+        tables = ["events", "event_records", "prices", "fx_observations", "reports", "ingest_runs", "raw_responses", "raw_objects", "raw_rows", "quality_issues", "backfill_jobs", "backfill_chunks"]
         result = {"at":core.now(),"counts":{t:c.execute("SELECT count(*) FROM "+t).fetchone()[0] for t in tables},"sqlite_bytes":store.path.stat().st_size}
         result["raw_sizes"] = dict(c.execute("SELECT coalesce(sum(raw_bytes),0) AS decoded_bytes,coalesce(sum(length(gzip_body)),0) AS gzip_bytes FROM raw_objects").fetchone())
         result["event_quality"] = [dict(r) for r in c.execute("SELECT quality_status,count(*) AS count FROM event_records GROUP BY quality_status")]

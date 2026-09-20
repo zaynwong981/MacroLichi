@@ -76,6 +76,16 @@ class GovernanceTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT count(*) FROM prices').fetchone()[0],1)
         self.assertEqual(self.store.prices('TEST')[0]['available_at'],p['available_at'])
 
+    def test_price_fact_view_has_one_current_row_per_source_and_adjustment(self):
+        p = {"asset_id":"TEST", "date":"2026-09-01", "close":10,
+             "close_at":"2026-09-01T16:00:00+08:00", "available_at":"2026-09-02T00:00:00+08:00",
+             "currency":"CNY", "adjustment":"raw", "source_url":"https://example.com",
+             "source_name":"Example"}
+        self.store.save_prices([p, {**p, "close": 11, "available_at":"2026-09-03T00:00:00+08:00"}])
+        with self.store.connect() as c:
+            rows = c.execute("SELECT close FROM price_facts WHERE asset_id='TEST'").fetchall()
+        self.assertEqual([row[0] for row in rows], [11])
+
     def test_report_projection_preserves_original_snapshot(self):
         from macro.service import Service
         report = {"events":[{**SEED[0], "quote":"<p>利率1.5%</p>"}]}
