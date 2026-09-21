@@ -3,6 +3,7 @@ import gzip
 import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from macro import governance, core
 from macro.store import Store
 from macro.sample import SEED
@@ -44,7 +45,7 @@ class GovernanceTests(unittest.TestCase):
         cap.fail('LaterLLMFailure')
         self.assertEqual(governance.profile(self.store)['last_run']['status'],'complete')
 
-    def test_bad_row_quarantined_and_excluded_source_preserved(self):
+    def test_bad_row_quarantined_and_removed_source_not_persisted(self):
         e=core.sanitize_event(copy.deepcopy(SEED[0]))
         blocked={**e,'id':'cctv_news-test','source_name':'Tushare · cctv_news'}
         invalid={**e,'id':'bad','quote':'<script>bad()</script>'}
@@ -55,7 +56,39 @@ class GovernanceTests(unittest.TestCase):
         self.assertEqual(governance.profile(self.store)['last_run']['status'],'partial')
         self.assertNotIn('cctv_news-test',self.store.events())
         with self.store.connect() as c:
-            self.assertEqual(c.execute("SELECT quality_status FROM event_records WHERE event_id='cctv_news-test'").fetchone()[0],'excluded')
+            self.assertEqual(c.execute("SELECT count(*) FROM event_records WHERE event_id='cctv_news-test'").fetchone()[0],0)
+
+    def test_stale_run_is_abandoned_from_heartbeat_but_fresh_run_remains(self):
+        old = governance.Capture(self.store)
+        fresh = governance.Capture(self.store)
+        closed_at = datetime(2026, 9, 21, 8, tzinfo=timezone.utc)
+        stale_at = (closed_at - timedelta(hours=2)).isoformat()
+        with self.store.connect() as c:
+            c.execute(
+                "UPDATE ingest_runs SET started_at=?,heartbeat_at=? WHERE id=?",
+                (stale_at, stale_at, old.id),
+            )
+        self.assertEqual(
+            governance.close_stale_runs(
+                self.store, stale_seconds=3600, at=closed_at.isoformat()
+            ),
+            1,
+        )
+        with self.store.connect() as c:
+            statuses = dict(c.execute("SELECT id,status FROM ingest_runs"))
+            summary = json.loads(
+                c.execute("SELECT summary FROM ingest_runs WHERE id=?", (old.id,)).fetchone()[0]
+            )
+        self.assertEqual(statuses[old.id], "abandoned")
+        self.assertEqual(statuses[fresh.id], "running")
+        self.assertEqual(summary["reason"], "heartbeat_timeout")
+
+    def test_schema_three_adds_heartbeat(self):
+        with self.store.connect() as c:
+            columns = {row["name"] for row in c.execute("PRAGMA table_info(ingest_runs)")}
+            versions = {row[0] for row in c.execute("SELECT version FROM schema_migrations")}
+        self.assertIn("heartbeat_at", columns)
+        self.assertIn(3, versions)
 
     def test_cleaning_does_not_mutate_evidence_or_add_versions(self):
         e=core.sanitize_event(copy.deepcopy(SEED[0])); e['quote']='<p>正文利率1.50%</p>'

@@ -26,6 +26,7 @@ def main():
             source.backup(dest)
         os.chmod(backup, 0o600)
     service = Service(root)
+    governance.close_stale_runs(service.store)
     governance.normalize_events(service.store, [e for versions in service.store.events().values() for e in versions])
     if args.collect:
         capture = governance.Capture(service.store)
@@ -48,7 +49,7 @@ def main():
         directory.mkdir(parents=True)
         os.chmod(directory, 0o700)
         import hashlib
-        manifest = {'schema_version':2,'created_at':core.now(),'files':{}}
+        manifest = {'schema_version':3,'created_at':core.now(),'files':{}}
         with service.store.connect() as c:
             tables = ['events','event_records','prices','fx_observations','ingest_runs','raw_responses','raw_rows','lineage','quality_issues','backfill_jobs','backfill_chunks']
             for table in tables:

@@ -31,7 +31,7 @@ python3 scripts/configure_llm.py --provider deepseek
 
 - 官方日历：Fed FOMC、国家统计局、BEA；BLS 当前返回 403，报告明确标缺口。
 - 中国央行：已回补 2020 年至今的公开市场公告。操作数量不等于利率变化；没有到期量不算净投放。MLF/SLF、LPR 详细结构化公布值未全面自动接入，可带来源导入。
-- Tushare：已回补 `npr`、财联社 `news`、新浪财经 `major_news` 的批准范围；原始响应私有保存，关键词筛选进入标准层，不能保证完整召回。财联社实际有效历史从 2025/02/20 左右开始；`cctv_news` 已停用。无原文 URL 时提供接口说明和本地摘录，不冒充可跳转的原始新闻。
+- Tushare：已回补 `npr`、财联社 `news`、新浪财经 `major_news` 的批准范围；原始响应私有保存，关键词筛选进入标准层，不能保证完整召回。财联社实际有效历史从 2025/02/20 左右开始；`cctv_news` 数据已从活动库、报告、备份和旧导出清除，后续直接拒绝入库。无原文 URL 时提供接口说明和本地摘录，不冒充可跳转的原始新闻。
 - 行情：A 股 Tushare 日线与复权因子；港股 Tushare 原始日线限频时使用 Yahoo 复权日线；中概股用 Yahoo 公开补充。港股原始价不计算事件收益，避免除权误判。
 - 汇率：Fed H.10 USD/CNY，标出观测日期和 5/20 个观测间隔变化；不是 CNH 或人民币中间价。
 - DeepSeek：请求 `deepseek-v4-flash`，供应商目前映射为 `deepseek-flash`（V4.1 Flash）；记录实际返回名。费用按 2026-09-11 公开高峰价、输入全部缓存未命中估算上限，美元计价；以账单为准。模型输出校验失败时显示规则观察框架。
@@ -67,8 +67,11 @@ node --test tests/test_display.cjs
 - [当前数据库结构分区展示](docs/data/当前数据库结构分区展示.md)
 - [真实采集与质量核验](docs/data/v0.3真实采集与质量核验.md)
 - [第一阶段全量回补验收](docs/data/第一阶段全量回补验收.md)
+- [数据边界清理验收](docs/data/数据边界清理验收.md)
 - [版本修改与验收](docs/verification_demand/v0.3修改对照与验收.md)
 
 在项目根目录执行 `.venv/bin/python scripts/ingest_data.py --collect --export`，先备份，再采集／治理与导出；不调用模型。仅导出可去掉 `--collect`。数据库、原始语料、备份和导出保留在本机 `data/`，不会提交 Git；导出默认包含个人配置，应按私有备份管理。
 
 已批准历史范围使用 `.venv/bin/python scripts/backfill_data.py --run` 断点续跑；只读验收使用 `.venv/bin/python scripts/audit_backfill.py`。两者均不调用模型。
+
+边界清理使用 `.venv/bin/python scripts/cleanup_data_boundaries.py --include-backups --vacuum --remove-sidecars`。该命令会修改活动数据库和本地备份，仅在边界规则明确时执行。

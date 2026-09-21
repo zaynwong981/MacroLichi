@@ -142,6 +142,7 @@ def recover_stale_chunks(store, job_id, stale_seconds=3600):
                     WHERE job_id=? AND source=? AND target=? AND start_date=? AND end_date=?""",
                     (job_id, row["source"], row["target"], row["start_date"], row["end_date"]),
                 )
+    governance.close_stale_runs(store, stale_seconds=stale_seconds)
 
 
 def _claim_next(store, job_id, source_filter=None):

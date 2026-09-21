@@ -4,7 +4,9 @@ import hashlib
 import html
 import json
 import re
+import time
 import uuid
+from datetime import timedelta
 from bs4 import BeautifulSoup
 from . import core
 
@@ -79,7 +81,7 @@ def initialize(store):
     with store.connect() as c:
         c.executescript('''
         CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS ingest_runs(id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL, summary TEXT);
+        CREATE TABLE IF NOT EXISTS ingest_runs(id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL, summary TEXT, heartbeat_at TEXT);
         CREATE TABLE IF NOT EXISTS raw_objects(sha256 TEXT PRIMARY KEY, raw_bytes INTEGER NOT NULL, gzip_body BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS raw_responses(id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES ingest_runs(id), source TEXT NOT NULL, fetched_at TEXT NOT NULL, url TEXT NOT NULL, request_meta TEXT NOT NULL, sha256 TEXT NOT NULL REFERENCES raw_objects(sha256));
         CREATE INDEX IF NOT EXISTS raw_by_run ON raw_responses(run_id,source);
@@ -109,8 +111,15 @@ def initialize(store):
             AND json_extract(p2.body,'$.adjustment')=json_extract(p.body,'$.adjustment')
         );
         ''')
+        columns = {row["name"] for row in c.execute("PRAGMA table_info(ingest_runs)")}
+        if "heartbeat_at" not in columns:
+            c.execute("ALTER TABLE ingest_runs ADD COLUMN heartbeat_at TEXT")
+        c.execute(
+            "UPDATE ingest_runs SET heartbeat_at=coalesce(ended_at,started_at) WHERE heartbeat_at IS NULL"
+        )
         c.execute("INSERT OR IGNORE INTO schema_migrations VALUES (1,?)", (core.now(),))
         c.execute("INSERT OR IGNORE INTO schema_migrations VALUES (2,?)", (core.now(),))
+        c.execute("INSERT OR IGNORE INTO schema_migrations VALUES (3,?)", (core.now(),))
 
 
 def source_key(name):
@@ -127,6 +136,11 @@ def normalize_events(store, events, run_id=None):
         for original in events:
             try:
                 e = core.sanitize_event(original)
+                if (
+                    EXCLUDED_SOURCE in e.get("source_name", "")
+                    or e.get("id", "").startswith(EXCLUDED_SOURCE + "-")
+                ):
+                    continue
                 if e.get("start_date"):
                     from datetime import datetime
                     datetime.strptime(e["start_date"], "%Y-%m-%d")
@@ -143,14 +157,11 @@ def normalize_events(store, events, run_id=None):
                 captured = c.execute("SELECT min(i.started_at) FROM lineage l JOIN ingest_runs i ON i.id=l.run_id WHERE l.entity_type='event' AND l.entity_id=? AND l.entity_version=?", (e["id"], event_version(e))).fetchone()[0]
                 if not run_id and (not captured or core.dt(captured) > core.dt(e["known_at"])):
                     flags.append("legacy_excerpt_only")
-                if d["display_excluded"]:
-                    flags.append("excluded_source")
                 c.execute("INSERT OR IGNORE INTO event_records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
-                    e["id"], event_version(e), CLEANER_VERSION, e["country"], e.get("kind"), e.get("date"), e["known_at"], e["source_name"], e["source_url"], e["title"], d["quote_clean"], d["calendar_summary"], "excluded" if d["display_excluded"] else "warning" if flags else "valid", json.dumps(flags)))
+                    e["id"], event_version(e), CLEANER_VERSION, e["country"], e.get("kind"), e.get("date"), e["known_at"], e["source_name"], e["source_url"], e["title"], d["quote_clean"], d["calendar_summary"], "warning" if flags else "valid", json.dumps(flags)))
                 if run_id:
                     c.execute("INSERT OR IGNORE INTO lineage VALUES (?,?,?,?,?)", (run_id, source_key(e["source_name"]), "event", e["id"], event_version(e)))
-                if not d["display_excluded"]:
-                    accepted.append(e)
+                accepted.append(e)
             except (ValueError, TypeError, KeyError) as error:
                 c.execute("INSERT INTO quality_issues(run_id,entity_type,entity_id,rule,detail,created_at) VALUES (?,?,?,?,?,?)", (run_id, "event", str(original.get("id", "")), "event_validation", str(error), core.now()))
     return accepted
@@ -160,8 +171,26 @@ class Capture:
     def __init__(self, store):
         self.store = store
         self.id = uuid.uuid4().hex
+        self._last_heartbeat = time.monotonic()
+        at = core.now()
         with store.connect() as c:
-            c.execute("INSERT INTO ingest_runs VALUES (?,?,NULL,'running',NULL)", (self.id, core.now()))
+            c.execute(
+                """INSERT INTO ingest_runs
+                (id,started_at,ended_at,status,summary,heartbeat_at)
+                VALUES (?,?,NULL,'running',NULL,?)""",
+                (self.id, at, at),
+            )
+
+    def heartbeat(self, force=False):
+        current = time.monotonic()
+        if not force and current - self._last_heartbeat < 30:
+            return
+        with self.store.connect() as c:
+            c.execute(
+                "UPDATE ingest_runs SET heartbeat_at=? WHERE id=? AND status='running'",
+                (core.now(), self.id),
+            )
+        self._last_heartbeat = current
 
     def raw(self, source, url, payload, body):
         # Deliberately whitelist only public query parameters. No headers or tokens.
@@ -169,9 +198,15 @@ class Capture:
         raw = body.encode("utf-8")
         sha = hashlib.sha256(raw).hexdigest()
         response_id = uuid.uuid4().hex
+        at = core.now()
         with self.store.connect() as c:
             c.execute("INSERT OR IGNORE INTO raw_objects VALUES (?,?,?)", (sha, len(raw), gzip.compress(raw, mtime=0)))
-            c.execute("INSERT INTO raw_responses VALUES (?,?,?,?,?,?,?)", (response_id, self.id, source, core.now(), url, json.dumps(meta, ensure_ascii=False), sha))
+            c.execute("INSERT INTO raw_responses VALUES (?,?,?,?,?,?,?)", (response_id, self.id, source, at, url, json.dumps(meta, ensure_ascii=False), sha))
+            c.execute(
+                "UPDATE ingest_runs SET heartbeat_at=? WHERE id=? AND status='running'",
+                (at, self.id),
+            )
+        self._last_heartbeat = time.monotonic()
         return response_id
 
     def row(self, response_id, source, row_key, row_hash, entity_type, entity_id, position):
@@ -184,12 +219,15 @@ class Capture:
                   entity_id=coalesce(excluded.entity_id,raw_rows.entity_id)""",
                 (response_id, source, row_key, row_hash, position, entity_type, entity_id),
             )
+        self.heartbeat()
 
     def issue(self, entity_type, entity_id, rule, detail):
         with self.store.connect() as c:
             c.execute("INSERT INTO quality_issues(run_id,entity_type,entity_id,rule,detail,created_at) VALUES (?,?,?,?,?,?)", (self.id,entity_type,entity_id,rule,detail,core.now()))
+        self.heartbeat()
 
     def ingest(self, events, prices, fx, statuses):
+        self.heartbeat(force=True)
         accepted = normalize_events(self.store, events, self.id)
         self.store.upsert_events(accepted)
         valid_prices = []
@@ -221,12 +259,44 @@ class Capture:
         with self.store.connect() as c:
             issues = c.execute("SELECT count(*) FROM quality_issues WHERE run_id=?",(self.id,)).fetchone()[0]
             summary["quality_issues"] = issues
-            c.execute("UPDATE ingest_runs SET ended_at=?,status=?,summary=? WHERE id=?", (core.now(),"partial" if issues else "complete",json.dumps(summary,ensure_ascii=False),self.id))
+            at = core.now()
+            c.execute("UPDATE ingest_runs SET ended_at=?,status=?,summary=?,heartbeat_at=? WHERE id=?", (at,"partial" if issues else "complete",json.dumps(summary,ensure_ascii=False),at,self.id))
         return summary
 
     def fail(self, error_type):
         with self.store.connect() as c:
-            c.execute("UPDATE ingest_runs SET ended_at=?,status='failed',summary=? WHERE id=? AND status='running'", (core.now(),json.dumps({"error_type":error_type}),self.id))
+            at = core.now()
+            c.execute("UPDATE ingest_runs SET ended_at=?,status='failed',summary=?,heartbeat_at=? WHERE id=? AND status='running'", (at,json.dumps({"error_type":error_type}),at,self.id))
+
+
+def close_stale_runs(store, stale_seconds=3600, at=None):
+    """Close abandoned running rows using their last persisted heartbeat."""
+    closed_at = at or core.now()
+    cutoff = core.dt(closed_at) - timedelta(seconds=stale_seconds)
+    with store.connect() as c:
+        rows = c.execute(
+            "SELECT id,started_at,heartbeat_at FROM ingest_runs WHERE status='running'"
+        ).fetchall()
+        stale = [
+            row
+            for row in rows
+            if core.dt(row["heartbeat_at"] or row["started_at"]) < cutoff
+        ]
+        for row in stale:
+            summary = {
+                "error_type": "StaleIngestRun",
+                "reason": "heartbeat_timeout",
+                "last_heartbeat_at": row["heartbeat_at"] or row["started_at"],
+                "closed_at": closed_at,
+                "timeout_seconds": stale_seconds,
+            }
+            c.execute(
+                """UPDATE ingest_runs
+                SET ended_at=?,status='abandoned',summary=?,heartbeat_at=?
+                WHERE id=? AND status='running'""",
+                (closed_at, json.dumps(summary, ensure_ascii=False), closed_at, row["id"]),
+            )
+    return len(stale)
 
 
 def profile(store):
