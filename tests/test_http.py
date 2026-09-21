@@ -95,6 +95,14 @@ class LocalHTTP(unittest.TestCase):
         self.assertEqual(self.fetch("/logo.png")[2]["Content-Type"], "image/png")
         self.assertEqual(self.fetch("/display.js")[0], 200)
 
+    def test_read_only_catalog_routes(self):
+        self.assertEqual(self.fetch('/catalog.js')[0],200)
+        for path in ['/api/catalog','/api/catalog/records?kind=prices','/api/catalog/records?kind=fx']:
+            self.assertEqual(self.fetch(path)[0],200)
+            self.assertEqual(self.fetch(path,headers={'Origin':'https://evil.example'})[0],403)
+        for path in ['/api/catalog/records?kind=raw','/api/catalog/records?page=no','/api/catalog/event?id=missing']:
+            self.assertEqual(self.fetch(path)[0],400)
+
     def test_csv_import(self):
         state = json.loads(self.fetch("/api/state")[1])
         csv = "asset_id,date,close,close_at,available_at,currency,adjustment,source_url\nBABA,2026-09-08,100,2026-09-08T16:00:00-04:00,2026-09-09T00:00:00+00:00,USD,adjusted,https://example.com/prices\n"

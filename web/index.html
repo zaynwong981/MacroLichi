@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/style.css" />
     <script src="/display.js" defer></script>
     <script src="/ui.js" defer></script>
+    <script src="/catalog.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -20,6 +21,7 @@
           ></a
         >
         <nav aria-label="主导航">
+          <button class="nav" data-view="catalog" aria-label="数据启动台"><span>数据启动台</span></button>
           <button class="nav active" data-view="report" aria-label="事件日历">
             <span>事件日历</span>
           </button>
@@ -51,7 +53,7 @@
         </header>
         <main id="main" tabindex="-1"><p>正在读取本地报告…</p></main>
         <footer>
-          <span id="app-version">荔观 MacroLichi · v0.3.0</span
+          <span id="app-version">荔观 MacroLichi · v0.3.1</span
           ><span
             >AI
             生成内容可能存在错误，仅供个人研究参考，不构成投资建议。市场变化不代表单一事件的因果结果。</span

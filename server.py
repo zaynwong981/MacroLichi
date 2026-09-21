@@ -9,10 +9,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from macro.service import Service, markdown
+from macro import catalog
 
 ROOT = Path(__file__).resolve().parent
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/catalog.js": ("catalog.js", "text/javascript; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/display.js": ("display.js", "text/javascript; charset=utf-8"),
@@ -67,6 +69,17 @@ def handler_for(service, port):
             if url.path in STATIC:
                 name, typ = STATIC[url.path]
                 return self.send(200, (ROOT / "web" / name).read_bytes(), typ)
+            if url.path in ["/api/catalog", "/api/catalog/records", "/api/catalog/event"]:
+                try:
+                    if url.path == "/api/catalog":
+                        data = catalog.overview(service.store)
+                    elif url.path.endswith("/event"):
+                        data = catalog.event(service.store, q.get("id", [""])[0])
+                    else:
+                        data = catalog.records(service.store, q.get("kind", ["events"])[0], q.get("source", [""])[0], q.get("q", [""])[0], int(q.get("page", ["1"])[0]))
+                    return self.send(200, data)
+                except (ValueError, TypeError):
+                    return self.send(400, {"error":"查询参数无效或记录不存在"})
             if url.path == "/api/state":
                 return self.send(200, dict(service.state(), csrf=token))
             if url.path == "/api/calendar":

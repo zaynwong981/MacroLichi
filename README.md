@@ -1,6 +1,6 @@
 # 荔观 MacroLichi
 
-宏观事件日历与资产研究工作台 · Demo v0.3.0
+宏观事件日历与资产研究工作台 · Demo v0.3.1
 
 本地个人研究 Demo：围绕 A 股、港股和中概股关注列表，查看宏观事件日历、过去一周政策与资产条件传导路径。当前仅使用 **DeepSeek**。
 
@@ -75,3 +75,8 @@ node --test tests/test_display.cjs
 已批准历史范围使用 `.venv/bin/python scripts/backfill_data.py --run` 断点续跑；只读验收使用 `.venv/bin/python scripts/audit_backfill.py`。两者均不调用模型。
 
 边界清理使用 `.venv/bin/python scripts/cleanup_data_boundaries.py --include-backups --vacuum --remove-sidecars`。该命令会修改活动数据库和本地备份，仅在边界规则明确时执行。
+
+
+### v0.3.1 数据启动台
+
+启动服务后打开 http://127.0.0.1:8765/#catalog ，或点击侧栏「数据启动台」，浏览本地已入库资料。当前基线不自动更新；统计去重规则见 [口径说明](docs/data/v0.3.1数据启动台口径.md)。

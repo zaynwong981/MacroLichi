@@ -13,6 +13,7 @@ const $ = (s) => document.querySelector(s),
         })[c],
     );
 const names = {
+  catalog: "数据启动台",
   report: "事件日历",
   assets: "关注资产",
   settings: "系统设置",
@@ -21,7 +22,7 @@ const names = {
 };
 let state,
   report,
-  view = "report",
+  view = location.hash === "#catalog" ? "catalog" : "report",
   draft,
   selectedEvent,
   timer,
@@ -338,6 +339,7 @@ function render() {
     .forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   $("#breadcrumb").textContent = names[view];
   $("#main").innerHTML = {
+    catalog: Catalog.view,
     report: reportView,
     assets: assetsView,
     settings: settingsView,
@@ -346,6 +348,7 @@ function render() {
   }[view]();
   present($("#main"));
   UI.enhanceSelects($("#main"));
+  if (view === "catalog") Catalog.mount($("#main"));
 }
 function field(label, value) {
   return `<div><span>${label}</span><strong>${esc(value ?? "未提供")}</strong></div>`;
