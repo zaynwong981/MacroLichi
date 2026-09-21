@@ -64,6 +64,7 @@ node --test tests/test_display.cjs
 
 - [建库与云端备份方案](docs/data/v0.3数据建库方案.md)
 - [数据字典与治理规范](docs/data/数据字典与治理规范.md)
+- [当前数据库结构分区展示](docs/data/当前数据库结构分区展示.md)
 - [真实采集与质量核验](docs/data/v0.3真实采集与质量核验.md)
 - [第一阶段全量回补验收](docs/data/第一阶段全量回补验收.md)
 - [版本修改与验收](docs/verification_demand/v0.3修改对照与验收.md)
