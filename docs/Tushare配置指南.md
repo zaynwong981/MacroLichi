@@ -8,7 +8,7 @@ Tushare 的 API Key 在平台中称为 **Token**。本项目约定配置名为 `
 2. 在 Mac 的“终端”执行：
 
 ```sh
-python3 /Users/zaynwong/Code/MacroEventAgent/scripts/configure_tushare.py
+python3 /Users/zaynwong/Code/MacroLichi/scripts/configure_tushare.py
 ```
 
 3. 在提示处粘贴 Token 并回车。输入时不会显示字符，这是正常现象。不要把 Token 发到聊天里。
@@ -25,7 +25,7 @@ import os
 from dotenv import load_dotenv
 import tushare as ts
 
-load_dotenv("/Users/zaynwong/Code/MacroEventAgent/.env.local")
+load_dotenv("/Users/zaynwong/Code/MacroLichi/.env.local")
 pro = ts.pro_api(os.environ["TUSHARE_TOKEN"])
 ```
 

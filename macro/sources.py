@@ -95,7 +95,7 @@ def request(url, payload=None, headers=None, timeout=18):
     ):
         raise SourceError("来源地址不在允许列表")
     h = {
-        "User-Agent": "Mozilla/5.0 MacroEventAgent/0.1",
+        "User-Agent": "Mozilla/5.0 MacroLichi/0.1",
         "Accept-Encoding": "gzip",
     }
     h.update(headers or {})

@@ -195,7 +195,7 @@ def main():
     server = ThreadingHTTPServer(
         ("127.0.0.1", args.port), handler_for(service, args.port)
     )
-    print("MacroEventAgent: http://127.0.0.1:" + str(args.port), flush=True)
+    print("MacroLichi: http://127.0.0.1:" + str(args.port), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

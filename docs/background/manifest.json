@@ -1,0 +1,230 @@
+{
+  "created": "2026-09-24",
+  "amendments": [
+    {
+      "date": "2026-09-24",
+      "note": "项目由 MacroEventAgent 更名为 MacroLichi（本地目录与 GitHub 仓库同步改名）。更新了 handoff 文档 01/03/05 及 docs 下活文档（LLM/Tushare 配置指南、两份验收文档）中的仓库名、绝对路径、remote 地址与启动横幅；server.py 启动横幅与 macro/sources.py User-Agent 同步更名。source_docs 冻结快照与 docs/verification_demand 历史验收记录未改动。documents 与 handoff_documents 中记录的 sha256 对应更名前的原始快照，不反映本次修订后的文件内容。"
+    }
+  ],
+  "baseline_commit": "2c19a45dc04ebeda3bbbc5bc9e50beab299046c7",
+  "version": "0.3.1",
+  "remote_verified_live": false,
+  "database_copied": false,
+  "credentials_copied": false,
+  "database_readonly_snapshot": {
+    "schema_version": 3,
+    "file_bytes": 1225936896,
+    "tables": {
+      "kv": 11,
+      "events": 18421,
+      "reports": 11,
+      "watches": 1,
+      "prices": 13246,
+      "schema_migrations": 3,
+      "ingest_runs": 2263,
+      "raw_objects": 3999,
+      "raw_responses": 4007,
+      "event_records": 18761,
+      "lineage": 42035,
+      "quality_issues": 2,
+      "fx_observations": 6694,
+      "raw_rows": 401711,
+      "backfill_jobs": 1,
+      "backfill_chunks": 2273
+    },
+    "last_raw_fetched_at": "2026-09-20T13:34:59.826884+00:00"
+  },
+  "documents": [
+    {
+      "source": "README.md",
+      "snapshot": "source_docs/README.md",
+      "git_tracked": true,
+      "bytes": 7090,
+      "sha256": "ebffe7a186b1c814c925983d443300e8aa64af4fc507362c2448fb7b2e653014"
+    },
+    {
+      "source": "PRD.md",
+      "snapshot": "source_docs/PRD.md",
+      "git_tracked": true,
+      "bytes": 30351,
+      "sha256": "d64516544f9e2ff4b00b82bd8160221926663060d49d0ce8315c00dce1717954"
+    },
+    {
+      "source": "CHANGELOG.md",
+      "snapshot": "source_docs/CHANGELOG.md",
+      "git_tracked": true,
+      "bytes": 4604,
+      "sha256": "a91f41ed4427f3c3dc1142330461d4a272d1026802a78b298b35b18e33404ee4"
+    },
+    {
+      "source": "docs/Demo验收记录.md",
+      "snapshot": "source_docs/docs/Demo验收记录.md",
+      "git_tracked": false,
+      "bytes": 5506,
+      "sha256": "54a7ccda1261ace2f1f6eca1b43bbfe7d16d40113fa374875bdf123cc9a2d2ac"
+    },
+    {
+      "source": "docs/LLM配置指南.md",
+      "snapshot": "source_docs/docs/LLM配置指南.md",
+      "git_tracked": false,
+      "bytes": 1497,
+      "sha256": "0b99ee2cef342e83bf37cd06e7f586d0a689d8048b99ce922ba74e4fef99aece"
+    },
+    {
+      "source": "docs/Tushare配置指南.md",
+      "snapshot": "source_docs/docs/Tushare配置指南.md",
+      "git_tracked": false,
+      "bytes": 3770,
+      "sha256": "ef16c51a342cb5d0cffa1b071401a5884472d49df77927c786aeac2a972c5a4d"
+    },
+    {
+      "source": "docs/data/v0.3.1数据启动台口径.md",
+      "snapshot": "source_docs/docs/data/v0.3.1数据启动台口径.md",
+      "git_tracked": false,
+      "bytes": 3128,
+      "sha256": "ada4afce98c786ac9c349f3106c3d4a85bb095165fad485c1bd6b05d82e71ac0"
+    },
+    {
+      "source": "docs/data/v0.3数据建库方案.md",
+      "snapshot": "source_docs/docs/data/v0.3数据建库方案.md",
+      "git_tracked": false,
+      "bytes": 5864,
+      "sha256": "2d8c36d07936b4aa632455bd3cdda04f6d03b814ce111d38cc3503b5734fc489"
+    },
+    {
+      "source": "docs/data/v0.3真实采集与质量核验.md",
+      "snapshot": "source_docs/docs/data/v0.3真实采集与质量核验.md",
+      "git_tracked": false,
+      "bytes": 4431,
+      "sha256": "bd8e9c98c6e4f391c9cda96a537c5393b034f8c5fe8f45ef1d56badd749229e5"
+    },
+    {
+      "source": "docs/data/当前数据库结构分区展示.md",
+      "snapshot": "source_docs/docs/data/当前数据库结构分区展示.md",
+      "git_tracked": false,
+      "bytes": 15922,
+      "sha256": "c37f9db86b625a1abd78b6e414a496101c5945566f538d23f94731ee8c3ce7b0"
+    },
+    {
+      "source": "docs/data/数据字典与治理规范.md",
+      "snapshot": "source_docs/docs/data/数据字典与治理规范.md",
+      "git_tracked": false,
+      "bytes": 9220,
+      "sha256": "4b7055353932cddd39ea205604050241e6180158565295309df75d454380b85c"
+    },
+    {
+      "source": "docs/data/数据边界清理验收.md",
+      "snapshot": "source_docs/docs/data/数据边界清理验收.md",
+      "git_tracked": false,
+      "bytes": 4750,
+      "sha256": "b4480ae0e83ae22c668d3fb31998126f99940328c7dbcf54a0f09dcf68cb5438"
+    },
+    {
+      "source": "docs/data/第一阶段全量回补验收.md",
+      "snapshot": "source_docs/docs/data/第一阶段全量回补验收.md",
+      "git_tracked": false,
+      "bytes": 5919,
+      "sha256": "048551afc4e815779ae0fee2537fe5d5826cf8ba4f1cc59993328c1e728d859f"
+    },
+    {
+      "source": "docs/verification_demand/Demo v0.1 修改需求.md",
+      "snapshot": "source_docs/docs/verification_demand/Demo v0.1 修改需求.md",
+      "git_tracked": false,
+      "bytes": 2916,
+      "sha256": "1feece0d42776bb63c3eea20f3842825e62f45b69574c2641edd8d8d3bbdd360"
+    },
+    {
+      "source": "docs/verification_demand/Demo v0.2 修改需求.md",
+      "snapshot": "source_docs/docs/verification_demand/Demo v0.2 修改需求.md",
+      "git_tracked": false,
+      "bytes": 3226,
+      "sha256": "7367506b46cd83aeba6ccaea081fb756c9e9f014ccc9249068a432779dfe2375"
+    },
+    {
+      "source": "docs/verification_demand/Demo v0.2.1 修改需求.md",
+      "snapshot": "source_docs/docs/verification_demand/Demo v0.2.1 修改需求.md",
+      "git_tracked": false,
+      "bytes": 3669,
+      "sha256": "b450e235a5728b86d56b209d907ccca2658e7e5c1cd5746366d4778dd64b235a"
+    },
+    {
+      "source": "docs/verification_demand/Demo v0.3.1 修改需求.md",
+      "snapshot": "source_docs/docs/verification_demand/Demo v0.3.1 修改需求.md",
+      "git_tracked": false,
+      "bytes": 2952,
+      "sha256": "ed68e612ba4238810e5a22a7af870ba72fb7a6f5bba60f5ab61e47633757e5a3"
+    },
+    {
+      "source": "docs/verification_demand/v0.2.1修改对照与验收.md",
+      "snapshot": "source_docs/docs/verification_demand/v0.2.1修改对照与验收.md",
+      "git_tracked": false,
+      "bytes": 2761,
+      "sha256": "be4eb187f2601a3bae1a0434838b5eb323b921cda756f0084ed8a6ea2032498b"
+    },
+    {
+      "source": "docs/verification_demand/v0.2修改对照与验收.md",
+      "snapshot": "source_docs/docs/verification_demand/v0.2修改对照与验收.md",
+      "git_tracked": false,
+      "bytes": 7661,
+      "sha256": "95e6a8bb1b51b83222c6c0dba8e83deca99a7a98786a2bccc4478ba63604e8ac"
+    },
+    {
+      "source": "docs/verification_demand/v0.3修改对照与验收.md",
+      "snapshot": "source_docs/docs/verification_demand/v0.3修改对照与验收.md",
+      "git_tracked": false,
+      "bytes": 2958,
+      "sha256": "afb0176c2117d4001190ac092d03c3aa39b55f62e67d65af9e2f0f2a3809ad1b"
+    },
+    {
+      "source": "docs/verification_demand/产品优化反馈模板.md",
+      "snapshot": "source_docs/docs/verification_demand/产品优化反馈模板.md",
+      "git_tracked": false,
+      "bytes": 1025,
+      "sha256": "f6c181b6af1c1a642da395eaf8073e53e1d0d08307e9276a0081ae672ce79095"
+    },
+    {
+      "source": "docs/数据源探索与接入建议.md",
+      "snapshot": "source_docs/docs/数据源探索与接入建议.md",
+      "git_tracked": false,
+      "bytes": 17692,
+      "sha256": "6c5c4e01a6aa315c4907e273ba65faa59ab1ec2b88f09bd8d60bb7fac8ba8a1c"
+    },
+    {
+      "source": "docs/评审与验收清单.md",
+      "snapshot": "source_docs/docs/评审与验收清单.md",
+      "git_tracked": false,
+      "bytes": 5901,
+      "sha256": "28e17af0fecae14351a9da2d8d37b7b9005ac2ab9cd333ffaf4c8a764576e9e7"
+    }
+  ],
+  "handoff_documents": [
+    {
+      "path": "01-项目上下文.md",
+      "sha256": "c38d67158e8f0f09c440f58b64793d46b78bc867d11eaad9d3114bf7fd809f8f"
+    },
+    {
+      "path": "02-技术与数据地图.md",
+      "sha256": "30f72f4e32b0a99e84b0c213173b1a714cb367820fe8c8802c26690995c6e895"
+    },
+    {
+      "path": "03-迁移与恢复指南.md",
+      "sha256": "c781f18274d0fbdac2081136bae212acb2a3e6bbd8e7555285850454f4a967fa"
+    },
+    {
+      "path": "04-待办与协作约定.md",
+      "sha256": "68ed131b4c515af2f8f05aacbe0bf6817b2d3bf7c6f3ac6796ab3dc5bf2266c8"
+    },
+    {
+      "path": "05-新平台启动提示词.md",
+      "sha256": "24f0e1b579bfe481c72b4551fcef20c6e1bf2524e56aaef1c73534d2b7fbbeab"
+    },
+    {
+      "path": "06-原始文档索引.md",
+      "sha256": "6ca48452ecebe39522b38a10ff008a8152d93aa54e2b5c807851d56897500bb3"
+    },
+    {
+      "path": "README.md",
+      "sha256": "7a0a36042c6c470a721529de6d45013447b8544b83a8c00488d3c6ae22aa4ed0"
+    }
+  ]
+}

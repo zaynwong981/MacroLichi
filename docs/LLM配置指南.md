@@ -5,7 +5,7 @@
 用户已经配置并通过真实请求验证。后续更换密钥时，在 Mac「终端」粘贴这一行并回车：
 
 ```sh
-python3 /Users/zaynwong/Code/MacroEventAgent/scripts/configure_llm.py --provider deepseek
+python3 /Users/zaynwong/Code/MacroLichi/scripts/configure_llm.py --provider deepseek
 ```
 
 出现输入提示后粘贴 DeepSeek API Key，回车。输入时不显示字符或星号是正常的。直接回车保留原值；不要把密钥发到聊天或放进截图。
@@ -15,7 +15,7 @@ python3 /Users/zaynwong/Code/MacroEventAgent/scripts/configure_llm.py --provider
 检查是否配置（不显示密钥）：
 
 ```sh
-python3 /Users/zaynwong/Code/MacroEventAgent/scripts/configure_llm.py --check
+python3 /Users/zaynwong/Code/MacroLichi/scripts/configure_llm.py --check
 ```
 
 模型调用地址为 `https://api.deepseek.com/chat/completions`。请求保留 `deepseek-v4-flash`；[官方定价说明](https://api-docs.deepseek.com/quick_start/pricing)和本机实测均确认：当前该旧别名由 V4.1 Flash 承接，返回模型名为 `deepseek-flash`。周报会展示实际返回名，不静默宣称仍运行旧模型。
