@@ -27,7 +27,7 @@ PROVIDERS = {
         "url": "https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions",
         "model": "ark-code-latest",
         "key": "ARK_API_KEY",
-        "payload_extra": {},
+        "payload_extra": {"reasoning_effort": "low"},
         "setup_hint": "可运行 scripts/configure_llm.py --provider ark",
         "pricing_note": "Agent Plan 订阅额度内调用，无按 token 费用估算；模型由订阅工作台切换",
         "json_mode": False,
@@ -71,7 +71,7 @@ SYSTEM = """你为个人研究工具解释宏观事件与关注资产的条件�
 人民币汇率需区分经营影响、估值折现与用户记账；人民币升值对内需/出口企业可以有相反影响。
 没有一致预期快照时不能作超预期结论；可以说明无法判断。事实状态冲突时不能给方向判断。
 每个事件输出摘要、主要路径、相反条件、可以完成的观察任务。表达必须是条件性的、明确与具体资产关联。
-格式：{"analyses":[{"event_id":"输入ID","summary":"约百字中文条件解读","paths":[{"asset_ids":["输入资产ID"],"mechanism":"若某条件成立，通过某变量影响经营或估值","counter":"可能抵消或证伪的条件"}],"watch":["检查什么、从哪里查、何时/什么条件下回看"],"evidence_ids":["本事件ID"]}]}。
+格式：{"analyses":[{"event_id":"输入ID","summary":"不超过八十字的简短中文条件解读，突出核心传导与条件，不逐个罗列证券名","paths":[{"asset_ids":["输入资产ID"],"mechanism":"若某条件成立，通过某变量影响经营或估值","counter":"可能抵消或证伪的条件"}],"watch":["检查什么、从哪里查、何时/什么条件下回看"],"evidence_ids":["本事件ID"]}]}。
 每个输入事件各一项，路径和观察任务各一至三条。除event_id、asset_ids、evidence_ids外，不得输出输入ID或证券代码；允许专业术语缩写。"""
 
 
@@ -182,6 +182,7 @@ def generate_batch(events, batch_index=0, provider="deepseek"):
     ]
     for e in inputs:
         e["quote"] = e["quote"][:1600]
+        e['matches'] = [{k:a.get(k) for k in ['id','name','issuer','factors','confirmed']} for a in e['matches']]
     messages = [
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": json.dumps({"events": inputs}, ensure_ascii=False)},
@@ -202,7 +203,7 @@ def generate_batch(events, batch_index=0, provider="deepseek"):
         payload = {
             "model": config["model"],
             "messages": messages,
-            "max_tokens": 4000,
+            "max_tokens": 8000 if provider == "ark" else 4000,
             "temperature": 0.1,
             **config["payload_extra"],
         }
@@ -213,7 +214,7 @@ def generate_batch(events, batch_index=0, provider="deepseek"):
                 config["url"],
                 payload,
                 headers={"Authorization": "Bearer " + key},
-                timeout=55,
+                timeout=180 if provider == "ark" else 55,
             )
         )
         from pathlib import Path
@@ -284,7 +285,7 @@ def fallback(e):
     factors = "、".join(e["factors"])
     return {
         "event_id": e["id"],
-        "summary": f"{names}与{factors}存在初步关联。需先核验实际公布及传导条件，再观察融资、需求或估值变化；目前不能由事件名称推断价格方向。",
+        "summary": f"关注{factors}变化对融资、需求或估值的传导。初步关联尚待核验，不能仅据事件名称判断价格方向。",
         "paths": [
             {
                 "asset_ids": [a["id"] for a in e["matches"]],

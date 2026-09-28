@@ -5,8 +5,8 @@ import json
 import threading
 import time
 from datetime import datetime, timedelta
-from . import core, llm, sources, governance
-from .sample import PROFILE, SEED
+from . import core, llm, sources, governance, portfolio
+from .sample import SEED
 from .store import Store
 
 
@@ -16,7 +16,7 @@ class Service:
         self.lock = threading.Lock()
         self.job = {"status": "idle", "message": ""}
         if self.store.get("profile") is None:
-            self.store.put("profile", PROFILE)
+            self.store.put("profile", portfolio.baseline())
         if not self.store.events():
             self.store.upsert_events([core.sanitize_event(e) for e in SEED])
         if not self.store.report():
@@ -85,13 +85,13 @@ class Service:
         return self.store.get(key, default)
 
     def llm_provider(self):
-        """v0.3.2：模型服务来自系统设置；未知值回退 DeepSeek。"""
-        provider = (self.store.get("settings") or {}).get("llm_provider") or "deepseek"
-        return provider if provider in llm.PROVIDERS else "deepseek"
+        """模型服务来自系统设置；未配置或未知值使用火山方舟。"""
+        provider = (self.store.get("settings") or {}).get("llm_provider") or "ark"
+        return provider if provider in llm.PROVIDERS else "ark"
 
     def build(self, cutoff, use_llm=True, replay=False):
         cutoff = core.dt(cutoff)
-        profile = self.store.get("profile")
+        profile = portfolio.effective(self.store.get("profile"))
         assets = profile["assets"]
         events = []
         for id, versions in self.store.events().items():
@@ -143,10 +143,13 @@ class Service:
             score, matches = core.relevance(e, assets)
             if not matches:
                 continue
-            e.update(score=score, matches=matches, phase=core.phase(e, cutoff))
+            ranking = core.priority(e, assets, cutoff)
+            e.update(score=ranking["total"], ranking=ranking, matches=matches, phase=core.phase(e, cutoff))
             e["related_weight"] = (
                 None
-                if profile.get("weight_scope") == "watchlist"
+                if profile.get("weight_scope") == "watchlist" or any(
+                    a.get("weight") is None for a in assets if a["id"] in {m["id"] for m in matches}
+                )
                 else sum(
                     a.get("weight") or 0
                     for a in assets
@@ -190,6 +193,7 @@ class Service:
                 -e["score"],
                 0 if e["phase"] == "待公布" else 1,
                 e.get("date", ""),
+                e["id"],
             )
         )
         # Collapse similar policy/news themes per day. Keep the strongest source first.
@@ -205,17 +209,6 @@ class Service:
                 unique.append(e)
                 themes.add(topic)
         selected = unique[:7]
-        # Include routine operations in the timeline; only material changes earn a top priority.
-        policy = sorted(
-            [e for e in unique if e["id"].startswith("pboc-omo-")],
-            key=lambda e: e.get("date", ""),
-            reverse=True,
-        )
-        if policy:
-            p = policy[0]
-            selected = [e for e in selected if e["id"] != p["id"]]
-            selected.insert(min(2 if p.get("material_change") else 6, len(selected)), p)
-            selected = selected[:7]
         statuses = [
             s
             for s in self.asof_snapshot("source_status", cutoff, [])
@@ -266,6 +259,7 @@ class Service:
                 }
             else:
                 e["analysis"] = analyses.get(e["id"]) or llm.fallback(e)
+            e["card_summary"] = core.brief(e["analysis"]["summary"])
             e["analysis_status"] = (
                 "模型草稿，需判断" if e["id"] in analyses else "规则观察框架"
             )
@@ -297,7 +291,7 @@ class Service:
             "warnings": warnings,
             "sources": statuses,
             "fx": fx,
-            "selection_note": "资产标签交集和会期优先；常规央行操作仅作为周内跟踪，非利率变化信号",
+            "selection_note": "按组合覆盖、关联广度、影响机制、来源及可跟进状态综合排序；常规逆回购降权；评分不代表价格预测",
             "run": run,
             "rule_version": core.RULE_VERSION,
             "watches": self.store.watches(),
@@ -415,8 +409,15 @@ class Service:
         # The simplified form owns visible fields only. Never carry another
         # security's hidden mapping over when the user changes its ticker.
         body = copy.deepcopy(body)
+        refresh_report = body.pop('refresh_report', False)
+        if not isinstance(body.get('assets'),list) or not body['assets']:
+            raise ValueError('请保留关注池，至少选择一只证券')
+        # Selection changes never delete the local asset universe.
+        incoming = {a.get('id') for a in body['assets'] if isinstance(a,dict)}
+        body['assets'].extend(copy.deepcopy(a) for a in self.store.get('profile')['assets'] if a['id'] not in incoming)
+        body['horizon'] = portfolio.horizon(body.get('horizon'))
         if body.pop("simplified", False):
-            known = {(a["id"], a["market"]): a for a in PROFILE["assets"]}
+            known = {(a["id"], a["market"]): a for a in portfolio.baseline()["assets"]}
             known.update(
                 {(a["id"], a["market"]): a for a in self.store.get("profile")["assets"]}
             )
@@ -429,7 +430,7 @@ class Service:
                 a["factors"] = previous.get("factors") or (
                     ["中国利率", "中国需求", "人民币汇率"]
                     if a.get("market") == "A"
-                    else ["美元利率", "中国需求", "人民币汇率"]
+                    else ["美元利率", "风险偏好"] if a.get("market") == "US" else ["美元利率", "中国需求", "人民币汇率"]
                 )
                 a["confirmed"] = bool(previous.get("confirmed", False))
                 a["exposure_basis"] = previous.get(
@@ -438,6 +439,8 @@ class Service:
         profile = core.validate_assets(body)
         self.store.put("profile:" + core.digest(profile), profile)
         self.store.put("profile", profile)
+        if refresh_report:
+            self.build(core.now(), use_llm=False)
         return profile
 
     def save_settings(self, body):
@@ -453,7 +456,7 @@ class Service:
         if (
             merged.get("calendar_view") not in ["day", "week", "month"]
             or type(merged.get("glossary")) is not bool
-            or merged.get("llm_provider", "deepseek") not in ["deepseek", "ark"]
+            or merged.get("llm_provider", "ark") not in ["deepseek", "ark"]
         ):
             raise ValueError("设置无效，请选择日、周或月视图")
         self.store.put("settings", merged)

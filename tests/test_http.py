@@ -103,6 +103,19 @@ class LocalHTTP(unittest.TestCase):
         for path in ['/api/catalog/records?kind=raw','/api/catalog/records?page=no','/api/catalog/event?id=missing']:
             self.assertEqual(self.fetch(path)[0],400)
 
+    def test_v040_profile_save_refreshes_active_report(self):
+        state=json.loads(self.fetch('/api/state')[1])
+        original=state['report']
+        profile=state['profile']
+        profile.update(selection_mode='US',refresh_report=True,simplified=True)
+        code,body,_=self.fetch('/api/profile',profile,{'X-Macro-Token':state['csrf']})
+        self.assertEqual(code,200)
+        self.assertEqual(len(json.loads(body)['assets']),15)
+        current=json.loads(self.fetch('/api/state')[1])
+        self.assertEqual(len(current['report']['profile']['assets']),9)
+        self.assertTrue(all(a['market']=='US' for a in current['report']['profile']['assets']))
+        self.assertEqual(self.service.store.report(original['id'])['profile'],original['profile'])
+
     def test_csv_import(self):
         state = json.loads(self.fetch("/api/state")[1])
         csv = "asset_id,date,close,close_at,available_at,currency,adjustment,source_url\nBABA,2026-09-08,100,2026-09-08T16:00:00-04:00,2026-09-09T00:00:00+00:00,USD,adjusted,https://example.com/prices\n"

@@ -26,6 +26,10 @@ let state,
   selectedEvent,
   timer,
   toastTimer;
+function shortSummary(text) {
+  const chars=Array.from(String(text||'').replace(/\s+/g,' ').trim());
+  return chars.length<=80?chars.join(''):chars.slice(0,79).join('')+'…';
+}
 const date = Display.date;
 let calendarMode,
   calendarAnchor,
@@ -193,10 +197,10 @@ function reportView() {
     .slice(0, 3)
     .map(
       (e) =>
-        `<article class="priority"><div>${pill(UI.country(e.country), "gray")} ${pill(e.phase)}</div><h3>${esc(e.title)}</h3><p>${esc(e.analysis.summary)}</p><div class="card-bottom">${tags([...new Set(e.matches.map((a) => a.name))])}<button class="textbutton" data-event="${esc(e.id)}">传导路径与证据 →</button></div></article>`,
+        `<article class="priority"><div>${pill(UI.country(e.country), "gray")} ${pill(e.phase)}</div><h3>${esc(e.title)}</h3><p>${esc(e.card_summary || shortSummary(e.analysis.summary))}</p><div class="card-bottom">${tags([...new Set(e.matches.map((a) => a.name))])}<button class="textbutton" data-event="${esc(e.id)}">传导路径与证据 →</button></div></article>`,
     )
     .join("")}</div>
-  <div class="columns"><section><div class="sectionhead"><h2>本期关注组合</h2><button class="textbutton" data-view="assets">编辑关注资产 →</button></div><div class="panel">${r.profile.assets.map((a) => `<div class="assetmini"><div>${esc(a.name)}<small>${esc(a.id)} · ${esc(a.currency)}</small></div><span class="small muted">${esc({ A: "A 股", HK: "港股", US: "中概股" }[a.market])}</span></div>`).join("")}</div><div class="feedback"><span>这份周报对你有帮助吗？</span><button data-rating="useful">有用</button><button data-rating="irrelevant">关联偏弱</button><button data-rating="wrong">有事实错误</button></div></section><aside><div class="sectionhead"><h2>汇率背景</h2>${pill("延迟数据", "gray")}</div>${fxPanel(r.fx)}</aside></div>
+  <div class="columns"><section><div class="sectionhead"><h2>本期关注资产组合</h2><button class="textbutton" data-view="assets">编辑关注资产 →</button></div><div class="panel">${r.profile.assets.map((a) => `<div class="assetmini"><div>${esc(a.name)}<small>${esc(a.id)} · ${esc(a.currency)}</small></div><span class="small muted">${esc({ A: "A 股", HK: "港股", US: "美股" }[a.market])}</span></div>`).join("")}</div><div class="feedback"><span>这份周报对你有帮助吗？</span><button data-rating="useful">有用</button><button data-rating="irrelevant">关联偏弱</button><button data-rating="wrong">有事实错误</button></div></section><aside><div class="sectionhead"><h2>汇率背景</h2>${pill("延迟数据", "gray")}</div>${fxPanel(r.fx)}</aside></div>
   <section class="banner boundary"><h2>数据边界</h2><ul>${r.warnings.map((w) => `<li>${esc(w.replace("当前为示例关注组合；宏观暴露标签需你确认。", "当前为示例关注组合；资产关联为初步研究假设。"))}</li>`).join("")}</ul><p>日历读取本地已保存资料，覆盖范围有限；资产关联属于研究假设，不代表经核实的公司业务暴露。</p></section>`
   );
 }
@@ -216,79 +220,55 @@ function fxPanel(fx) {
     })
     .join(
       "",
-    )}</div><div class="small muted">${esc(fx.note)}</div><div class="divider"></div><div class="small">汇率变化对经营、美元估值和人民币记账的影响需分别判断。</div><div class="small muted">CNY 回报 = (1 + USD 回报) × (期末汇率 / 期初汇率) − 1</div><p class="small">${link(fx.source_url, fx.source_name)}</p></div>`;
+    )}</div><div class="small muted">${esc((fx.note || "").replace("不是 CNH，也不是人民币中间价；今日读取不代表今日报价。", ""))}</div><div class="divider"></div><div class="small">汇率变化对经营、美元估值和人民币记账的影响需分别判断。</div><div class="small muted">CNY 回报 = (1 + USD 回报) × (期末汇率 / 期初汇率) − 1</div><p class="small">${link(fx.source_url, fx.source_name)}</p></div>`;
+}
+function selectedAsset(a) {
+  const mode=draft.selection_mode || 'all';
+  return mode==='all'||mode===a.market||(mode==='custom'&&(draft.selected_ids||[]).includes(a.id));
 }
 function assetsView() {
   if (!draft) draft = structuredClone(state.profile);
-  return (
-    head(
-      "你的关注资产",
-      "最多 10 个证券；填写代码、名称和市场即可。权重与行业可留空。",
-      '<button data-action="add-asset">＋ 添加证券</button><button class="primary" data-action="save-assets">保存组合</button>',
-    ) +
-    `<div class="panel"><div class="formgrid"><label>记账币种<select id="base_currency">${["CNY", "HKD", "USD"].map((x) => `<option ${draft.base_currency === x ? "selected" : ""}>${x}</option>`).join("")}</select></label><label>权重范围<select id="weight_scope">${[
-      ["watchlist", "仅关注列表"],
-      ["partial", "部分持仓"],
-      ["full", "完整组合"],
-    ]
-      .map(
-        ([v, n]) =>
-          `<option value="${v}" ${draft.weight_scope === v ? "selected" : ""}>${n}</option>`,
-      )
-      .join(
-        "",
-      )}</select></label><label>关注期限<select id="horizon">${[["1–4 周", "短期（1-4周）"], ["1–3 个月", "中期（1-3个月）"], ["长期关注", "长期（>3个月）"]].map(([v, n]) => `<option value="${v}" ${draft.horizon === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label><label>示例组合<input id="example" type="checkbox" ${draft.example ? "checked" : ""}> 保留示例标识</label></div></div>${draft.assets
-      .map(
-        (a, i) =>
-          `<section class="panel assetedit" data-asset-index="${i}"><div class="assethead"><h2>${esc(a.name || "新证券")}</h2><button data-remove="${i}" class="textbutton danger">移除</button></div><div class="formgrid">${[
-            ["id", "证券代码"],
-            ["name", "名称"],
-            ["industry", "行业（选填）"],
-          ]
-            .map(
-              ([k, n]) =>
-                `<label>${n}<input data-field="${k}" value="${esc(a[k])}" maxlength="140"></label>`,
-            )
-            .join("")}<label>市场<select data-field="market">${[
-            ["A", "A 股"],
-            ["HK", "港股"],
-            ["US", "中概股"],
-          ]
-            .map(
-              ([v, n]) =>
-                `<option value="${v}" ${a.market === v ? "selected" : ""}>${n}</option>`,
-            )
-            .join(
-              "",
-            )}</select></label><label>权重 %（选填）<input type="number" min="0" max="100" step="0.1" data-field="weight" value="${a.weight ?? ""}"></label></div></section>`,
-      )
-      .join("")}`
-  );
+  draft.selection_mode ||= 'all';
+  draft.selected_ids ||= [];
+  const horizons=[['lt30','< 30 天'],['30_90','30-90 天'],['90_180','90-180 天'],['gt180','> 180 天']];
+  const oldHorizon={'1–4 周':'lt30','1–3 个月':'30_90','长期关注':'gt180'};
+  draft.horizon=oldHorizon[draft.horizon]||draft.horizon||'lt30';
+  const custom=draft.selection_mode==='custom';
+  const selected=draft.assets.filter(selectedAsset).length;
+  return head('你的关注资产','管理关注池并选择本期组合；持仓金额和权重仅保存在本机。',
+    '<button data-action="add-asset">＋ 添加证券</button><button class="primary" data-action="save-assets">保存组合</button>') +
+    `<section class="panel"><div class="sectionhead"><h2>自定义关注组合</h2><span class="small muted" id="selection-count">已选 ${selected} / ${draft.assets.length} 只</span></div><div class="formgrid">
+    <label>记账币种<select id="base_currency">${['CNY','HKD','USD'].map(x=>`<option ${draft.base_currency===x?'selected':''}>${x}</option>`).join('')}</select></label>
+    <label>关注期限<select id="horizon">${horizons.map(([v,n])=>`<option value="${v}" ${draft.horizon===v?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
+    <label>资产组合<select id="selection-mode">${[['all','全部资产'],['A','A股市场'],['HK','港股市场'],['US','美股市场'],['custom','自定义组合']].map(([v,n])=>`<option value="${v}" ${draft.selection_mode===v?'selected':''}>${n}</option>`).join('')}</select></label></div>
+    <p class="small muted">${custom?'勾选下方标的加入本期组合，至少选择一只。':'按所选市场自动选入；切换自定义组合可逐只勾选。'}未选标的仍保留在关注池。保存后刷新本地重点解读；更新周报可生成模型解读。</p></section>`+
+    draft.assets.map((a,i)=>`<section class="panel assetedit ${selectedAsset(a)?'':'asset-unselected'}" data-asset-index="${i}"><div class="assethead"><h2>${esc(a.name||'新证券')}</h2><label class="asset-check"><input type="checkbox" data-select-asset="${i}" ${selectedAsset(a)?'checked':''} ${custom?'':'disabled'}> 纳入组合</label></div><div class="formgrid">
+    ${[['id','证券代码'],['name','名称'],['industry','行业（选填）']].map(([k,n])=>`<label>${n}<input data-field="${k}" value="${esc(a[k])}" maxlength="140" ${k==='id'&&state.profile.assets.some(x=>x.id===a.id)?'readonly':''}></label>`).join('')}
+    <label>市场<select data-field="market">${[['A','A股'],['HK','港股'],['US','美股']].map(([v,n])=>`<option value="${v}" ${a.market===v?'selected':''}>${n}</option>`).join('')}</select></label>
+    <label>持仓金额（选填）<span class="unit-input"><input type="number" min="0" step="0.01" data-field="holding" value="${a.holding??''}" aria-label="${esc(a.name||'新证券')}持仓金额"><span data-holding-currency>${{A:'CNY',HK:'HKD',US:'USD'}[a.market]}</span></span></label>
+    <label>权重（选填）<span class="unit-input"><input type="number" min="0" max="100" step="0.1" data-field="weight" value="${a.weight??''}" aria-label="${esc(a.name||'新证券')}权重"><span>%</span></span></label>
+    </div></section>`).join('');
 }
 function readDraft() {
-  draft.base_currency = $("#base_currency").value;
-  draft.horizon = $("#horizon").value;
-  draft.weight_scope = $("#weight_scope").value;
-  draft.example = $("#example").checked;
-  document.querySelectorAll("[data-asset-index]").forEach((el) => {
-    const a = draft.assets[Number(el.dataset.assetIndex)];
-    el.querySelectorAll("[data-field]").forEach(
-      (input) =>
-        (a[input.dataset.field] =
-          input.type === "checkbox"
-            ? input.checked
-            : input.dataset.field === "weight"
-              ? input.value === ""
-                ? null
-                : Number(input.value)
-              : input.value.trim()),
-    );
-    a.currency = { A: "CNY", HK: "HKD", US: "USD" }[a.market];
+  draft.base_currency=$('#base_currency').value;
+  draft.horizon=$('#horizon').value;
+  draft.selection_mode=$('#selection-mode').value;
+  draft.example=false;
+  draft.weight_scope='partial';
+  const selected=[];
+  document.querySelectorAll('[data-asset-index]').forEach(el=>{
+    const a=draft.assets[Number(el.dataset.assetIndex)];
+    el.querySelectorAll('[data-field]').forEach(input=>{
+      a[input.dataset.field]=['weight','holding'].includes(input.dataset.field)?(input.value===''?null:Number(input.value)):input.value.trim();
+    });
+    a.currency={A:'CNY',HK:'HKD',US:'USD'}[a.market];
+    if(el.querySelector('[data-select-asset]').checked) selected.push(a.id);
   });
+  if(draft.selection_mode==='custom') draft.selected_ids=selected;
 }
 function settingsView() {
-  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "deepseek" };
-  const provider = settings.llm_provider || "deepseek";
+  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "ark" };
+  const provider = settings.llm_provider || "ark";
   return (
     head(
       "系统设置",
@@ -306,7 +286,7 @@ function settingsView() {
       )
       .join(
         "",
-      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><label>解读模型服务<select id="setting-provider"><option value="deepseek" ${provider === "deepseek" ? "selected" : ""}>DeepSeek</option><option value="ark" ${provider === "ark" ? "selected" : ""}>火山方舟 Agent Plan（ark-code-latest）</option></select></label><dl><dt>DeepSeek</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>火山引擎 Agent Plan</dt><dd>${state.credentials.ark ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">模型服务在下次生成解读时生效。配置状态不代表当前网络连通。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向所选模型服务（DeepSeek 或火山引擎）发送证券代码、名称、关联主题和事件摘要，不发送权重或持仓金额。</p><p class="small muted">日历切换与阅读设置不会触发模型调用。每日自动更新暂未开放。</p></section></div>`
+      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><label>解读模型服务<select id="setting-provider"><option value="deepseek" ${provider === "deepseek" ? "selected" : ""}>DeepSeek</option><option value="ark" ${provider === "ark" ? "selected" : ""}>火山方舟 Agent Plan（ark-code-latest）</option></select></label><div class="setting-gap" role="presentation"></div><dl><dt>DeepSeek</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>火山引擎 Agent Plan</dt><dd>${state.credentials.ark ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">模型服务在下次生成解读时生效。配置状态不代表当前网络连通。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向所选模型服务（DeepSeek 或火山引擎）发送证券代码、名称、关联主题和事件摘要，不发送权重或持仓金额。</p><p class="small muted">日历切换与阅读设置不会触发模型调用。每日自动更新暂未开放。</p></section></div>`
   );
 }
 function historyView() {
@@ -345,7 +325,7 @@ function field(label, value) {
 function detail(e) {
   selectedEvent = e;
   $("#detail-body").innerHTML =
-    `<div class="dialoghead"><div><div class="small muted">事件档案 · ${esc(e.country)} · ${esc(e.analysis_status)}</div><h2 id="detail-title">${esc(e.title)}</h2></div><button data-action="close" aria-label="关闭事件详情">✕</button></div><div class="dialogcontent">${pill(e.phase)} ${pill(e.fact_status, "gray")}<h4>事实与时间</h4><div class="facts">${field("官方日程", e.scheduled_at ? date(e.scheduled_at) : date(e.date))}${field("会期 / 生效时间", e.start_date ? e.start_date.replaceAll("-", "/") + " 至 " + e.date.replaceAll("-", "/") + "（来源当地日期）" : date(e.effective_at))}${field("公布时间", date(e.released_at))}${field("资料可得时间", date(e.known_at))}${field("实际值 / 单位", e.actual == null ? "未提供" : e.actual + " " + e.unit)}${field("数量 / 利率 / 到期量", (e.amount ?? "缺失") + " / " + (e.rate ?? "缺失") + " / " + (e.maturity ?? "缺失"))}${field("日程确认状态", e.timing_status || { minute: "精确到分钟", date: "仅日期", unknown: "待确认" }[e.precision] || "待确认")}${field("实际与预期差", e.surprise == null ? "不可计算" : e.surprise + " " + e.unit)}${field("统计期 / 口径", (e.reference || "未提供") + (e.basis ? " · " + e.basis : ""))}${field("预期类型 / 数值", e.forecast ? e.forecast.type + " · " + e.forecast.value : "无一致预期快照")}${field("预期来源 / 捕获时间", e.forecast ? e.forecast.source + " · " + date(e.forecast.captured_at) : "未提供")}</div><details data-raw><summary>查看来源正文（清洗版）</summary><div class="quote">${esc(e.quote_clean ?? e.quote)}</div><p class="small muted">已清理网页标签与工具文案；完整采集响应保存在本机，正文摘录不等于完整原文。</p></details><p class="small">${link(e.source_url, e.source_name)}</p><p class="small muted">${esc(e.source_note || "")}</p>${e.conflicting_sources ? `<h4>冲突来源</h4>${e.conflicting_sources.map((s) => `<p>${link(s.source_url, s.source_name || "来源")} · ${esc(s.quote)}</p>`).join("")}` : ""}<h4>条件解读</h4><p class="small muted">分析证据强度：${esc(e.evidence_strength || "不足")} · ${esc(e.evidence_reason || "未经因果验证的条件框架")}${e.related_weight == null ? "" : " · 已录入关联权重 " + e.related_weight + "%（仅声明范围内；不同主题不可相加）"}</p><p>${esc(e.analysis.summary)}</p>${e.analysis.paths.map((p) => `<div class="path">${tags(p.asset_ids.map((id) => report.profile.assets.find((a) => a.id === id)?.name || id))}<div>${esc(p.mechanism)}</div><div class="counter">相反条件 · ${esc(p.counter)}</div></div>`).join("")}<h4>接下来观察</h4>${e.analysis.watch.map((w) => `<p>${esc(w)}</p>`).join("") || '<p class="muted">暂无专项观察条件。</p>'}<h4>公布后的市场观察</h4>${e.market_responses.length ? e.market_responses.map((p) => `<p class="small">${esc(p.asset_id)} · ${esc(p.from)} → ${esc(p.to)} · ${pct(p.change)} · ${esc(p.adjustment)}<br>${p.source_url ? link(p.source_url, p.source_name || "行情来源") : ""}<br><span class="muted">${esc(p.note)}</span></p>`).join("") : '<p class="muted small">等待可得、口径一致的事件前后收盘数据。港股原始价格未通过除权校验时不计算变化。</p>'}${
+    `<div class="dialoghead"><div><div class="small muted">事件档案 · ${esc(e.country)} · ${esc(e.analysis_status)}</div><h2 id="detail-title">${esc(e.title)}</h2></div><button data-action="close" aria-label="关闭事件详情">✕</button></div><div class="dialogcontent">${pill(e.phase)} ${pill(e.fact_status, "gray")}<h4>事实与时间</h4><div class="facts">${field("官方日程", e.scheduled_at ? date(e.scheduled_at) : date(e.date))}${field("会期 / 生效时间", e.start_date ? e.start_date.replaceAll("-", "/") + " 至 " + e.date.replaceAll("-", "/") + "（来源当地日期）" : date(e.effective_at))}${field("公布时间", date(e.released_at))}${field("资料可得时间", date(e.known_at))}${field("实际值 / 单位", e.actual == null ? "未提供" : e.actual + " " + e.unit)}${field("数量 / 利率 / 到期量", (e.amount ?? "缺失") + " / " + (e.rate ?? "缺失") + " / " + (e.maturity ?? "缺失"))}${field("日程确认状态", e.timing_status || { minute: "精确到分钟", date: "仅日期", unknown: "待确认" }[e.precision] || "待确认")}${field("实际与预期差", e.surprise == null ? "不可计算" : e.surprise + " " + e.unit)}${field("统计期 / 口径", (e.reference || "未提供") + (e.basis ? " · " + e.basis : ""))}${field("预期类型 / 数值", e.forecast ? e.forecast.type + " · " + e.forecast.value : "无一致预期快照")}${field("预期来源 / 捕获时间", e.forecast ? e.forecast.source + " · " + date(e.forecast.captured_at) : "未提供")}</div><details data-raw><summary>查看来源正文（清洗版）</summary><div class="quote">${esc(e.quote_clean ?? e.quote)}</div><p class="small muted">已清理网页标签与工具文案；完整采集响应保存在本机，正文摘录不等于完整原文。</p></details><p class="small">${link(e.source_url, e.source_name)}</p><p class="small muted">${esc(e.source_note || "")}</p>${e.conflicting_sources ? `<h4>冲突来源</h4>${e.conflicting_sources.map((s) => `<p>${link(s.source_url, s.source_name || "来源")} · ${esc(s.quote)}</p>`).join("")}` : ""}<h4>条件解读</h4><p class="small muted">分析证据强度：${esc(e.evidence_strength || "不足")} · ${esc(e.evidence_reason || "未经因果验证的条件框架")}${e.related_weight == null || report.profile.assets.some(a => e.matches.some(m => m.id===a.id) && a.weight == null) ? "" : " · 已录入关联权重 " + e.related_weight + "%（仅声明范围内；不同主题不可相加）"}</p><p>${esc(e.analysis.summary)}</p>${e.analysis.paths.map((p) => `<div class="path">${tags(p.asset_ids.map((id) => report.profile.assets.find((a) => a.id === id)?.name || id))}<div>${esc(p.mechanism)}</div><div class="counter">相反条件 · ${esc(p.counter)}</div></div>`).join("")}<h4>接下来观察</h4>${e.analysis.watch.map((w) => `<p>${esc(w)}</p>`).join("") || '<p class="muted">暂无专项观察条件。</p>'}<h4>公布后的市场观察</h4>${e.market_responses.length ? e.market_responses.map((p) => `<p class="small">${esc(p.asset_id)} · ${esc(p.from)} → ${esc(p.to)} · ${pct(p.change)} · ${esc(p.adjustment)}<br>${p.source_url ? link(p.source_url, p.source_name || "行情来源") : ""}<br><span class="muted">${esc(p.note)}</span></p>`).join("") : '<p class="muted small">等待可得、口径一致的事件前后收盘数据。港股原始价格未通过除权校验时不计算变化。</p>'}${
       report.events.some((x) => x.id === e.id)
         ? `<div class="feedback"><span>评价这张卡片</span>${[
             ["useful", "有用"],
@@ -427,6 +407,7 @@ document.addEventListener("click", async (ev) => {
       return;
     }
     if (b.dataset.view) {
+      if (!state) { toast("正在读取本地资料，请稍候"); return; }
       if (view === "assets") readDraft();
       view = b.dataset.view;
       render();
@@ -442,12 +423,6 @@ document.addEventListener("click", async (ev) => {
     if (b.dataset.report) {
       report = await api("report?id=" + encodeURIComponent(b.dataset.report));
       view = "report";
-      render();
-      return;
-    }
-    if (b.dataset.remove) {
-      readDraft();
-      draft.assets.splice(Number(b.dataset.remove), 1);
       render();
       return;
     }
@@ -488,7 +463,7 @@ document.addEventListener("click", async (ev) => {
         await api("settings", {
           calendar_view: $("#setting-calendar").value,
           glossary: $("#setting-glossary").checked,
-          llm_provider: $("#setting-provider")?.value || "deepseek",
+          llm_provider: $("#setting-provider")?.value || "ark",
         });
         await refresh(false);
         calendarMode = state.settings.calendar_view;
@@ -504,7 +479,9 @@ document.addEventListener("click", async (ev) => {
         break;
       case "add-asset":
         readDraft();
-        if (draft.assets.length >= 10) throw Error("最多 10 个证券");
+        if (draft.assets.length >= 50) throw Error("最多 50 个证券");
+        draft.selected_ids=draft.assets.filter(selectedAsset).map(a=>a.id);
+        draft.selection_mode="custom";
         draft.assets.unshift({
           id: "",
           name: "",
@@ -513,6 +490,7 @@ document.addEventListener("click", async (ev) => {
           currency: "CNY",
           factors: [],
           weight: null,
+          holding: null,
           confirmed: false,
         });
         render();
@@ -520,9 +498,11 @@ document.addEventListener("click", async (ev) => {
         break;
       case "save-assets":
         readDraft();
-        draft = await api("profile", { ...draft, simplified: true });
-        await refresh(false);
-        toast("组合已保存；更新周报后应用新组合");
+        draft = await api("profile", { ...draft, simplified: true, refresh_report: true });
+        await refresh();
+        draft = structuredClone(state.profile);
+        render();
+        toast("组合已保存，本期关注组合和本地重点解读已刷新");
         break;
       case "replay": {
         const value = $("#replay-cutoff").value;
@@ -693,6 +673,14 @@ document.addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("change", (e) => {
+  if (view==='assets' && (e.target.id==='selection-mode' || e.target.hasAttribute('data-select-asset') || e.target.dataset.field==='market')) {
+    const oldMode=draft.selection_mode;
+    const previous=draft.assets.filter(selectedAsset).map(a=>a.id);
+    readDraft();
+    if (e.target.id==='selection-mode'&&draft.selection_mode==='custom'&&oldMode!=='custom') draft.selected_ids=previous;
+    render();
+  }
+
   if (
     e.target.id === "calendar-jump" &&
     /^\d{4}-\d{2}-\d{2}$/.test(e.target.value)

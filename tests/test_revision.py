@@ -29,10 +29,10 @@ class RevisionTests(unittest.TestCase):
     def test_edit_ticker_does_not_inherit_prior_identity(self):
         p = copy.deepcopy(PROFILE)
         a = p["assets"][0]
-        a.update(id="MSFT", market="US", name="Microsoft")
+        a.update(id="ORCL", market="US", name="Oracle")
         p["simplified"] = True
         saved = self.s.save_profile(p)["assets"][0]
-        self.assertEqual(saved["issuer"], "MSFT")
+        self.assertEqual(saved["issuer"], "ORCL")
         self.assertEqual(saved["currency"], "USD")
         self.assertIn("美元利率", saved["factors"])
         self.assertNotEqual(saved["issuer"], "cmb")

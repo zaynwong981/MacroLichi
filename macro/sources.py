@@ -839,7 +839,30 @@ def market_data(asset, start=None, end=None):
     return [validate_price(r) for r in out]
 
 
-def collect(assets, progress=lambda x: None, capture=None):
+def corpus_range(api, start, end):
+    """Refresh a bounded gap in six-hour windows; split potential truncated responses."""
+    start, end = _window_datetime(start, None), _window_datetime(end, None)
+    if not timedelta(0) < end-start <= timedelta(days=31):
+        raise ValueError('增量语料窗口需为 0–31 天')
+    def window(a,b):
+        rows, stats = corpus_events(api,a,b,return_stats=True)
+        # Conservative provider row limit; never silently admit a possibly truncated batch.
+        if stats['raw_rows'] >= 1000:
+            if b-a <= timedelta(minutes=5):
+                raise SourceError('语料返回达到窗口上限，请缩小范围核验')
+            mid=a+(b-a)/2
+            return window(a,mid)+window(mid,b)
+        return rows
+    result=[]
+    while start < end:
+        stop=min(start+timedelta(hours=6),end)
+        result.extend(window(start,stop))
+        start=stop
+        time.sleep(0.35)
+    return result
+
+
+def collect(assets, progress=lambda x: None, capture=None, since=None):
     tasks = {
         "Fed 日历": fed_events,
         "国家统计局日历": nbs_events,
@@ -849,7 +872,7 @@ def collect(assets, progress=lambda x: None, capture=None):
         "H.10 汇率": fx_data,
     }
     for api in ["npr", "news", "major_news"]:
-        tasks["Tushare " + api] = lambda a=api: corpus_events(a)
+        tasks["Tushare " + api] = lambda a=api: corpus_range(a, since, now()) if since else corpus_events(a)
     for a in assets:
         tasks["行情 " + a["id"]] = lambda asset=a: market_data(asset)
     events = []

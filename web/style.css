@@ -1275,3 +1275,16 @@ select[hidden] { display: none; }
 .brand-en { color: var(--ink); opacity: .72; font-weight: 550; letter-spacing: .4px; }
 .setting-gap { height: 22px; }
 #catalog-import-head { scroll-margin-top: 20px; }
+
+/* v0.4.0 aligned controls and local portfolio inputs */
+.replay-controls input, .catalog-filters input { margin:5px 0 0; height:42px; }
+.replay-controls > button, .catalog-filters > button { height:42px; margin-bottom:0; }
+.replay-controls label, .catalog-filters label { margin-bottom:0; }
+.unit-input { display:flex; align-items:center; border:1px solid #d4d4dd; border-radius:8px; background:#fff; margin:7px 0 12px; overflow:hidden; }
+.unit-input input:not([type="checkbox"]) { border:0; margin:0; width:100%; min-width:0; }
+.unit-input > span { padding:0 12px 0 4px; font-size:13px; }
+.unit-input input[type=number] { appearance:textfield; -moz-appearance:textfield; }
+.unit-input input::-webkit-inner-spin-button,.unit-input input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+.asset-check { display:flex; align-items:center; gap:6px; white-space:nowrap; }
+.asset-unselected { border-style:dashed; }
+.assetedit input[readonly] { background:var(--bg); }

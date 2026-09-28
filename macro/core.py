@@ -8,8 +8,8 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-VERSION = "0.3.2"
-RULE_VERSION = "2026-09-17.3"
+VERSION = "0.4.0"
+RULE_VERSION = "2026-09-28.4"
 UTC = timezone.utc
 CN = ZoneInfo("Asia/Shanghai")
 FACTORS = ["中国利率", "中国需求", "美元利率", "人民币汇率", "风险偏好"]
@@ -193,13 +193,23 @@ def validate_assets(profile):
     if (
         not isinstance(profile, dict)
         or not isinstance(profile.get("assets"), list)
-        or not 1 <= len(profile["assets"]) <= 10
+        or not 1 <= len(profile["assets"]) <= 50
     ):
-        raise ValueError("请保留 1–10 个关注证券")
+        raise ValueError("请保留 1–50 个关注证券")
     if profile.get("base_currency") not in ["CNY", "USD", "HKD"]:
         raise ValueError("不支持该记账币种")
     if profile.get("weight_scope") not in ["watchlist", "partial", "full"]:
         raise ValueError("请声明权重范围")
+    from .portfolio import HORIZONS, selected
+    if profile.get('horizon') is not None and profile['horizon'] not in HORIZONS + ['1–4 周','1–3 个月','长期关注']:
+        raise ValueError('关注期限无效')
+    if profile.get('selection_mode','all') not in ['all','A','HK','US','custom']:
+        raise ValueError('组合选择方式无效')
+    ids = profile.get('selected_ids', [])
+    if not isinstance(ids,list) or any(not isinstance(x,str) for x in ids) or len(set(ids)) != len(ids):
+        raise ValueError('自定义组合无效')
+    if any(x not in {a.get('id') for a in profile['assets'] if isinstance(a,dict)} for x in ids):
+        raise ValueError('自定义组合包含未知证券')
     seen = set()
     total = 0
     for a in profile["assets"]:
@@ -217,7 +227,7 @@ def validate_assets(profile):
             a["id"],
         ):
             raise ValueError(
-                "证券代码格式无效：A 股如 600036.SH，港股如 00700.HK，中概如 BABA"
+                "证券代码格式无效：A 股如 600036.SH，港股如 00700.HK，美股如 AAPL"
             )
         if a["id"] in seen:
             raise ValueError("证券代码重复")
@@ -231,9 +241,11 @@ def validate_assets(profile):
             f not in FACTORS for f in a["factors"]
         ):
             raise ValueError("资产暴露标签无效")
+        if a.get('holding') is not None and finite(a['holding']) < 0:
+            raise ValueError('持仓金额不能为负数')
         if a.get("weight") is not None:
             w = finite(a["weight"])
-            if not 0 <= w <= 100:
+            if not 0 <= w <= 500:
                 raise ValueError("权重需为 0–100")
             total += w
         for k in ["industry", "exposure_basis"]:
@@ -241,6 +253,8 @@ def validate_assets(profile):
                 raise ValueError("行业或暴露依据无效")
     if total > 100.000001:
         raise ValueError("录入权重之和不能超过 100%")
+    if not selected(profile):
+        raise ValueError('请至少选择一只关注证券')
     return profile
 
 
@@ -360,3 +374,30 @@ def in_window(event, cutoff):
 def price_version(row):
     """Observation refreshes are not new price facts; source/adjustments remain material."""
     return digest({k:v for k,v in row.items() if k not in ["available_at", "fallback_note"]})
+
+
+def priority(event, assets, cutoff):
+    _, matches = relevance(event, assets)
+    issuers = {a['issuer'] for a in assets}
+    count = len({a['issuer'] for a in matches})
+    title = event['title']
+    routine = event['id'].startswith('pboc-omo-') and not event.get('material_change')
+    impact = (5 if routine else 25 if event.get('material_change') or
+              any(x in title.upper() for x in ['FOMC','利率','降准','LPR','MLF','CPI','非农','PCE']) else
+              18 if event.get('kind')=='calendar' else 12 if event.get('kind')=='policy' else 8)
+    source = event.get('source_name','')
+    official = source in ['中国人民银行','国家统计局','Federal Reserve','BEA','BLS']
+    parts = dict(coverage=round(40*count/max(1,len(issuers)),3),breadth=2*min(count,10),
+                 impact=impact,source=10 if official else 7 if 'npr' in source else 4,
+                 followup=5 if phase(event,cutoff) in ['待公布','已公布'] else 2,
+                 routine_penalty=-20 if routine else 0)
+    return dict(parts=parts,total=0 if event.get('status')=='conflict' else max(0,round(sum(parts.values()),3)),
+                issuer_count=count,asset_count=len(matches),version=RULE_VERSION)
+
+
+def brief(text, limit=80):
+    text = re.sub(r'\s+', ' ', text).strip()
+    if len(text) <= limit: return text
+    part = text[:limit-1]
+    end = max(part.rfind('。'), part.rfind('；'))
+    return part[:end+1] if end >= 30 else part.rstrip('，；、')+'…'
