@@ -1267,3 +1267,11 @@ select[hidden] { display: none; }
   .sidebar .nav { flex-basis:30%; }
   .sidebar-collapsed .nav { flex-basis:0; }
 }
+
+/* v0.3.2: menu transition, settings spacing, brand typography, launchpad import. */
+.sidebar { transition: width .6s ease, padding .6s ease; }
+.workspace { transition: margin-left .6s ease; }
+.brand-cn { color: var(--accent); font-weight: 750; letter-spacing: 1.5px; }
+.brand-en { color: var(--ink); opacity: .72; font-weight: 550; letter-spacing: .4px; }
+.setting-gap { height: 22px; }
+#catalog-import-head { scroll-margin-top: 20px; }

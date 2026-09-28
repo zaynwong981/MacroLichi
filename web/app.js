@@ -18,7 +18,6 @@ const names = {
   assets: "关注资产",
   settings: "系统设置",
   history: "历史与复盘",
-  sources: "数据与导入",
 };
 let state,
   report,
@@ -288,7 +287,8 @@ function readDraft() {
   });
 }
 function settingsView() {
-  const settings = state.settings || { calendar_view: "week", glossary: true };
+  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "deepseek" };
+  const provider = settings.llm_provider || "deepseek";
   return (
     head(
       "系统设置",
@@ -306,7 +306,7 @@ function settingsView() {
       )
       .join(
         "",
-      )}</select></label><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><dl><dt>DeepSeek</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">配置状态不代表当前网络连通。密钥仅由本机后端读取，页面不展示密钥。</p><button data-view="sources">查看数据连接状态</button></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向 DeepSeek 发送证券代码、名称、关联主题和事件摘要，不发送权重或持仓金额。</p><p class="small muted">日历切换与阅读设置不会触发模型调用。每日自动更新暂未开放。</p></section></div>`
+      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><label>解读模型服务<select id="setting-provider"><option value="deepseek" ${provider === "deepseek" ? "selected" : ""}>DeepSeek</option><option value="ark" ${provider === "ark" ? "selected" : ""}>火山方舟 Agent Plan（ark-code-latest）</option></select></label><dl><dt>DeepSeek</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>火山引擎 Agent Plan</dt><dd>${state.credentials.ark ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">模型服务在下次生成解读时生效。配置状态不代表当前网络连通。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向所选模型服务（DeepSeek 或火山引擎）发送证券代码、名称、关联主题和事件摘要，不发送权重或持仓金额。</p><p class="small muted">日历切换与阅读设置不会触发模型调用。每日自动更新暂未开放。</p></section></div>`
   );
 }
 function historyView() {
@@ -316,16 +316,6 @@ function historyView() {
       "报告内容和组合快照保存后不覆盖；历史回放只读取截止时刻前已有资料。",
     ) +
     `<div class="panel"><div class="actions replay-controls"><label>回放截止时间（北京时间）<input id="replay-cutoff" type="datetime-local"></label><button data-action="replay">生成历史回放</button></div><p class="notice">已保存 ${state.feedback?.length || 0} 条评价。回放使用当前关注组合，不会补抓今天的数据；早于首次采集的时刻通常只有标记过的历史样例。</p></div><div class="panel">${state.history.map((r) => `<div class="historyrow"><div><h3>${esc(Display.dayKey(r.cutoff).replaceAll("-", "/"))} 周报</h3><span class="small muted">${esc(r.mode)} · ${r.event_count} 项 · 保存 ${date(r.created_at)}</span></div><div class="actions"><button data-report="${esc(r.id)}">打开快照</button><a href="/api/export?id=${esc(r.id)}">Markdown ↓</a></div></div>`).join("")}</div>`
-  );
-}
-function sourcesView() {
-  return (
-    head(
-      "数据有出处，缺口可见",
-      "联网更新只拉取有限窗口；成功读取不代表完整覆盖或内容已核实。",
-      generateButton(),
-    ) +
-    `<div class="columns"><section class="panel"><h2>连接与最近读取</h2><p class="small muted">DeepSeek ${state.credentials.deepseek ? "已配置" : "未配置"} · Tushare ${state.credentials.tushare ? "已配置" : "未配置"}</p>${state.sources.map((s) => `<div class="statusbox"><div><strong>${esc(s.name)}</strong><div class="small muted">${esc(s.detail) + (s.last_success_at ? " · 上次成功 " + date(s.last_success_at) : "")}</div><div class="small muted">${date(s.checked_at)}</div></div><div>${pill(s.status === "ok" ? "已读取 " + s.count + " 条" : s.status === "empty" ? "窗口内无相关记录" : "更新失败", s.status === "ok" ? "" : "amber")}</div></div>`).join("") || "<p>尚未联网采集。</p>"}<p class="notice">港股未复权价格仅保存为原始行情，不生成可能受除权影响的事件收益。中概股以及港股限频时使用 Yahoo 公开补充。新闻原文缓存仅在本机。</p></section><section class="panel"><h2>补充事件或行情</h2><p class="small muted">JSON / CSV，最大 2 MB。事件必须含来源和资料可得时间；人工导入会单独标识。</p><label>数据类型<select id="import-type"><option value="events">宏观事件</option><option value="prices">收盘行情</option></select></label><label>选择文件<input id="import-file" type="file" accept=".json,.csv"></label><button class="primary" data-action="import">导入并校验</button><p class="small"><a href="/api/example?type=events">下载事件 JSON 示例</a><br><a href="/api/example?type=prices">下载行情 CSV 示例</a></p><div class="divider"></div><h3>事件后更新</h3><p class="small muted">更新周报会重新采集事件。尚未有结构化实际值的事件显示“等待数据”；可导入同一 ID 的公布值或修订值，保留旧版本。导入后到历史页按当前时间生成回放以查看。</p></section></div>`
   );
 }
 function render() {
@@ -344,7 +334,6 @@ function render() {
     assets: assetsView,
     settings: settingsView,
     history: historyView,
-    sources: sourcesView,
   }[view]();
   present($("#main"));
   UI.enhanceSelects($("#main"));
@@ -378,13 +367,12 @@ async function polling() {
   try {
     const old = state.job.status;
     await refresh(view === "report");
-    if (view === "report" || view === "sources") render();
+    if (view === "report") render();
     if (state.job.status === "running") timer = setTimeout(polling, 2000);
     else if (old === "running") {
       toast(state.job.message);
       if (view === "history") render();
-    }
-  } catch (e) {
+    }  } catch (e) {
     toast(e.message);
   }
 }
@@ -500,6 +488,7 @@ document.addEventListener("click", async (ev) => {
         await api("settings", {
           calendar_view: $("#setting-calendar").value,
           glossary: $("#setting-glossary").checked,
+          llm_provider: $("#setting-provider")?.value || "deepseek",
         });
         await refresh(false);
         calendarMode = state.settings.calendar_view;

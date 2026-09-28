@@ -9,6 +9,47 @@ from .sources import request, secret, SourceError
 MODEL = "deepseek-v4-flash"
 PRICING_URL = "https://api-docs.deepseek.com/quick_start/pricing"
 
+# v0.3.2 需求04：模型服务可切换。火山引擎必须走 Agent Plan 订阅端点
+# （/api/plan/v3），标准按量计费端点 /api/v3 会产生额外费用，禁止配置。
+PROVIDERS = {
+    "deepseek": {
+        "label": "DeepSeek",
+        "url": "https://api.deepseek.com/chat/completions",
+        "model": MODEL,
+        "key": "DEEPSEEK_API_KEY",
+        "payload_extra": {"thinking": {"type": "disabled"}},
+        "setup_hint": "可运行 scripts/configure_llm.py --provider deepseek",
+        "pricing_note": "高峰价且输入全为缓存未命中的费用上限估算；实际账单可能更低，报价可能变化",
+        "json_mode": True,
+    },
+    "ark": {
+        "label": "火山方舟 Agent Plan",
+        "url": "https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions",
+        "model": "ark-code-latest",
+        "key": "ARK_API_KEY",
+        "payload_extra": {},
+        "setup_hint": "可运行 scripts/configure_llm.py --provider ark",
+        "pricing_note": "Agent Plan 订阅额度内调用，无按 token 费用估算；模型由订阅工作台切换",
+        "json_mode": False,
+    },
+}
+
+
+def provider_config(name):
+    config = PROVIDERS.get(name)
+    if not config:
+        raise SourceError("未知模型服务：" + str(name))
+    return config
+
+
+def parse_content(content):
+    """模型输出以 JSON 为约定；容忍个别模型包裹 Markdown 围栏的情况。"""
+    text = str(content).strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    return json.loads(text)
+
 
 def cost_bound(usage, model):
     # Verified 2026-09-11 peak rates, conservatively assume every input token misses cache.
@@ -102,11 +143,12 @@ def validate(output, events):
     return result
 
 
-def generate_batch(events, batch_index=0):
-    key = secret("DEEPSEEK_API_KEY")
+def generate_batch(events, batch_index=0, provider="deepseek"):
+    config = provider_config(provider)
+    key = secret(config["key"])
     if not key:
         raise SourceError(
-            "未配置 DeepSeek Key；可运行 scripts/configure_llm.py --provider deepseek"
+            "未配置 {} Key；{}".format(config["label"], config["setup_hint"])
         )
     event_ids = {f"E{i+1}": e["id"] for i, e in enumerate(events)}
     asset_ids = {
@@ -157,17 +199,19 @@ def generate_batch(events, batch_index=0):
                     + "。请重新输出完整JSON，尤其避免阿拉伯数字和超预期、确定性判断。",
                 }
             )
+        payload = {
+            "model": config["model"],
+            "messages": messages,
+            "max_tokens": 4000,
+            "temperature": 0.1,
+            **config["payload_extra"],
+        }
+        if config["json_mode"]:
+            payload["response_format"] = {"type": "json_object"}
         raw = json.loads(
             request(
-                "https://api.deepseek.com/chat/completions",
-                {
-                    "model": MODEL,
-                    "messages": messages,
-                    "response_format": {"type": "json_object"},
-                    "thinking": {"type": "disabled"},
-                    "max_tokens": 4000,
-                    "temperature": 0.1,
-                },
+                config["url"],
+                payload,
                 headers={"Authorization": "Bearer " + key},
                 timeout=55,
             )
@@ -187,7 +231,7 @@ def generate_batch(events, batch_index=0):
             if raw["choices"][0].get("finish_reason") != "stop":
                 raise ValueError("输出被截断或未完整结束")
             result = validate(
-                json.loads(raw["choices"][0]["message"]["content"]), events
+                parse_content(raw["choices"][0]["message"]["content"]), events
             )
             restored = {}
             for alias, a in result.items():
@@ -197,17 +241,17 @@ def generate_batch(events, batch_index=0):
                     p["asset_ids"] = [asset_ids[id] for id in p["asset_ids"]]
                 restored[event_ids[alias]] = a
             return restored, {
-                "provider": "DeepSeek",
-                "requested_model": MODEL,
+                "provider": config["label"],
+                "requested_model": config["model"],
                 "returned_model": raw.get("model"),
                 "usage": usage,
                 "duration_seconds": round(time.monotonic() - start, 2),
                 "attempts": attempt + 1,
                 "cost_estimate": cost_bound(usage, raw.get("model")),
-                "cost_currency": "USD",
-                "pricing_source": PRICING_URL,
-                "pricing_checked": "2026-09-11",
-                "cost_note": "高峰价且输入全为缓存未命中的费用上限估算；实际账单可能更低，报价可能变化",
+                "cost_currency": "USD" if provider == "deepseek" else None,
+                "pricing_source": PRICING_URL if provider == "deepseek" else None,
+                "pricing_checked": "2026-09-11" if provider == "deepseek" else None,
+                "cost_note": config["pricing_note"],
                 "rule_version": RULE_VERSION,
             }
         except (ValueError, KeyError, TypeError) as exc:
@@ -217,18 +261,20 @@ def generate_batch(events, batch_index=0):
                 and not isinstance(exc, json.JSONDecodeError)
                 else "JSON结构错误"
             )
-    exc = SourceError("DeepSeek 解释未通过校验，保留事实与观察框架：" + error)
+    exc = SourceError(
+        config["label"] + " 解释未通过校验，保留事实与观察框架：" + error
+    )
     exc.run = {
-        "provider": "DeepSeek",
-        "requested_model": MODEL,
+        "provider": config["label"],
+        "requested_model": config["model"],
         "returned_model": raw.get("model"),
         "usage": usage,
         "duration_seconds": round(time.monotonic() - start, 2),
         "attempts": 2,
         "cost_estimate": cost_bound(usage, raw.get("model")),
-        "cost_currency": "USD",
-        "pricing_source": PRICING_URL,
-        "cost_note": "包含校验失败重试；高峰价且输入无缓存的估算，账单为准",
+        "cost_currency": "USD" if provider == "deepseek" else None,
+        "pricing_source": PRICING_URL if provider == "deepseek" else None,
+        "cost_note": config["pricing_note"],
     }
     raise exc
 
@@ -253,9 +299,13 @@ def fallback(e):
     }
 
 
-def generate(events):
-    if not secret("DEEPSEEK_API_KEY"):
-        raise SourceError("未配置 DeepSeek Key")
+def generate(events, provider="deepseek"):
+    config = provider_config(provider)
+    key = secret(config["key"])
+    if not key:
+        raise SourceError(
+            "未配置 {} Key；{}".format(config["label"], config["setup_hint"])
+        )
     start = time.monotonic()
     analyses = {}
     runs = []
@@ -263,7 +313,7 @@ def generate(events):
     groups = [events[i : i + 3] for i in range(0, len(events), 3)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         futures = {
-            pool.submit(generate_batch, group, i): group
+            pool.submit(generate_batch, group, i, provider): group
             for i, group in enumerate(groups)
         }
         for future in concurrent.futures.as_completed(futures):
@@ -285,24 +335,26 @@ def generate(events):
     returned = {r.get("returned_model") for r in runs}
     model = next(iter(returned)) if len(returned) == 1 else None
     run = {
-        "provider": "DeepSeek",
-        "requested_model": MODEL,
+        "provider": config["label"],
+        "requested_model": config["model"],
         "returned_model": model,
         "usage": usage,
         "attempts": sum(r.get("attempts", 0) for r in runs),
         "duration_seconds": round(time.monotonic() - start, 2),
         "cost_estimate": cost_bound(usage, model) if len(runs) == len(groups) else None,
-        "cost_currency": "USD",
-        "pricing_source": PRICING_URL,
-        "pricing_checked": "2026-09-11",
-        "cost_note": "按高峰价、输入无缓存估算，包含已记录的重试；账单为准",
+        "cost_currency": "USD" if provider == "deepseek" else None,
+        "pricing_source": PRICING_URL if provider == "deepseek" else None,
+        "pricing_checked": "2026-09-11" if provider == "deepseek" else None,
+        "cost_note": config["pricing_note"],
         "rule_version": RULE_VERSION,
         "warnings": warnings,
         "validated_events": len(analyses),
         "requested_events": len(events),
     }
     if not analyses:
-        error = SourceError("DeepSeek 解释未通过校验，保留事实与观察框架")
+        error = SourceError(
+            config["label"] + " 解释未通过校验，保留事实与观察框架"
+        )
         error.run = run
         raise error
     return analyses, run

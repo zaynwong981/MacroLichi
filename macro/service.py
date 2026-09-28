@@ -49,6 +49,7 @@ class Service:
             "fx": self.store.get("fx"),
             "credentials": {
                 "deepseek": bool(sources.secret("DEEPSEEK_API_KEY")),
+                "ark": bool(sources.secret("ARK_API_KEY")),
                 "tushare": bool(sources.secret("TUSHARE_TOKEN")),
             },
             "job": dict(self.job),
@@ -82,6 +83,11 @@ class Service:
         if history:
             return max(history, key=lambda x: core.dt(x["at"]))["value"]
         return self.store.get(key, default)
+
+    def llm_provider(self):
+        """v0.3.2：模型服务来自系统设置；未知值回退 DeepSeek。"""
+        provider = (self.store.get("settings") or {}).get("llm_provider") or "deepseek"
+        return provider if provider in llm.PROVIDERS else "deepseek"
 
     def build(self, cutoff, use_llm=True, replay=False):
         cutoff = core.dt(cutoff)
@@ -218,6 +224,7 @@ class Service:
         fx = self.asof_snapshot("fx", cutoff)
         if fx and core.dt(fx["fetched_at"]) > cutoff:
             fx = None
+        provider = self.llm_provider()
         key = core.digest(
             {
                 "cutoff": cutoff.isoformat(),
@@ -227,7 +234,7 @@ class Service:
                 "fx": fx,
                 "responses": [e["market_responses"] for e in selected],
                 "watches": self.store.watches(),
-                "llm": use_llm,
+                "llm": provider if use_llm else False,
                 "rules": core.RULE_VERSION,
             }
         )
@@ -241,9 +248,9 @@ class Service:
         eligible = [e for e in selected if e.get("status") != "conflict"]
         if use_llm and eligible:
             try:
-                analyses, run = llm.generate(eligible)
+                analyses, run = llm.generate(eligible, provider)
                 warnings.extend(run.get("warnings", []))
-                mode = "历史回放 · DeepSeek 生成" if replay else "DeepSeek 生成"
+                mode = "历史回放 · {} 生成".format(run["provider"]) if replay else run["provider"] + " 生成"
                 if len(analyses) < len(eligible):
                     mode += " · 部分解释降级"
             except sources.SourceError as e:
@@ -344,7 +351,10 @@ class Service:
                     self.remember_snapshot("source_status", statuses, core.now())
                     if fx:
                         self.remember_snapshot("fx", fx, fx["fetched_at"])
-                self.job.update(message="DeepSeek 正在分析资产关联与观察条件")
+                self.job.update(
+                    message=llm.PROVIDERS[self.llm_provider()]["label"]
+                    + " 正在分析资产关联与观察条件"
+                )
                 report = self.build(
                     historical or core.now(),
                     request.get("use_llm", True),
@@ -431,14 +441,23 @@ class Service:
         return profile
 
     def save_settings(self, body):
+        if not isinstance(body, dict) or not set(body) <= {
+            "calendar_view",
+            "glossary",
+            "llm_provider",
+        }:
+            raise ValueError("设置无效，请选择日、周或月视图")
+        # 兼容旧客户端：未携带 llm_provider 时保留已保存的模型服务选择。
+        merged = dict(self.store.get("settings") or {})
+        merged.update(body)
         if (
-            set(body) != {"calendar_view", "glossary"}
-            or body.get("calendar_view") not in ["day", "week", "month"]
-            or type(body.get("glossary")) is not bool
+            merged.get("calendar_view") not in ["day", "week", "month"]
+            or type(merged.get("glossary")) is not bool
+            or merged.get("llm_provider", "deepseek") not in ["deepseek", "ark"]
         ):
             raise ValueError("设置无效，请选择日、周或月视图")
-        self.store.put("settings", body)
-        return body
+        self.store.put("settings", merged)
+        return merged
 
     def calendar(self, report_id, start, end):
         """Read saved schedules as of this report, including non-featured events.

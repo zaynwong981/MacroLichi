@@ -116,6 +116,68 @@ class LocalHTTP(unittest.TestCase):
         )
         self.assertEqual(len(self.service.store.prices("BABA")), 1)
 
+    def test_llm_provider_settings_roundtrip(self):
+        state = json.loads(self.fetch("/api/state")[1])
+        token = {"X-Macro-Token": state["csrf"]}
+        self.assertIn("ark", state["credentials"])
+        # 旧客户端只传两项设置时仍可保存，且不丢失已有模型选择。
+        self.assertEqual(
+            self.fetch(
+                "/api/settings",
+                {"calendar_view": "week", "glossary": True},
+                token,
+            )[0],
+            200,
+        )
+        self.assertEqual(
+            self.fetch(
+                "/api/settings",
+                {"calendar_view": "week", "glossary": True, "llm_provider": "ark"},
+                token,
+            )[0],
+            200,
+        )
+        settings = json.loads(self.fetch("/api/state")[1])["settings"]
+        self.assertEqual(settings["llm_provider"], "ark")
+        self.assertEqual(
+            self.fetch(
+                "/api/settings",
+                {"calendar_view": "day", "glossary": True},
+                token,
+            )[0],
+            200,
+        )
+        self.assertEqual(
+            json.loads(self.fetch("/api/state")[1])["settings"]["llm_provider"],
+            "ark",
+        )
+        self.assertEqual(
+            self.fetch(
+                "/api/settings",
+                {"calendar_view": "week", "glossary": True, "llm_provider": "bad"},
+                token,
+            )[0],
+            400,
+        )
+
+    def test_ark_uses_subscription_endpoint_only(self):
+        from macro import llm, sources
+
+        url = llm.PROVIDERS["ark"]["url"]
+        # 只允许 Agent Plan 订阅端点；标准按量计费端点会产生额外费用。
+        self.assertIn("ark.cn-beijing.volces.com/api/plan/", url)
+        self.assertNotEqual(url, "https://ark.cn-beijing.volces.com/api/v3/chat/completions")
+        self.assertIn("ark.cn-beijing.volces.com", sources.ALLOWED)
+        self.assertEqual(llm.PROVIDERS["ark"]["model"], "ark-code-latest")
+        self.assertEqual(llm.PROVIDERS["ark"]["key"], "ARK_API_KEY")
+
+    def test_llm_parse_content_tolerates_markdown_fences(self):
+        from macro import llm
+
+        self.assertEqual(llm.parse_content('```json\n{"a": 1}\n```'), {"a": 1})
+        self.assertEqual(llm.parse_content('```\n{"a": 1}\n```'), {"a": 1})
+        self.assertEqual(llm.parse_content('  {"a": 1} '), {"a": 1})
+
 
 if __name__ == "__main__":
     unittest.main()
