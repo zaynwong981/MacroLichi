@@ -40,6 +40,27 @@ class PortfolioRevision(unittest.TestCase):
         self.assertEqual(saved['assets'][0]['weight'],15.5)
         self.assertEqual(self.s.llm_provider(),'ark')
 
+    def test_failed_refresh_preserves_profile_report_and_releases_lock(self):
+        before = self.s.store.get('profile')
+        report = self.s.store.report()
+        p = {**before, 'selection_mode':'custom','selected_ids':['AAPL'], 'refresh_report':True}
+        with patch.object(self.s, 'build', side_effect=RuntimeError('test refresh failed')):
+            with self.assertRaises(RuntimeError): self.s.save_profile(p)
+        self.assertEqual(self.s.store.get('profile'), before)
+        self.assertEqual(self.s.store.report(), report)
+        with patch.object(llm, 'generate', side_effect=AssertionError('save must stay local')):
+            self.s.save_profile(p)
+        self.assertEqual([a['id'] for a in self.s.store.report()['profile']['assets']], ['AAPL'])
+
+    def test_save_rejected_during_report_update(self):
+        before = self.s.store.get('profile')
+        self.s.lock.acquire()
+        try:
+            with self.assertRaisesRegex(ValueError, '本次修改尚未保存'):
+                self.s.save_profile({**before,'selection_mode':'HK','refresh_report':True})
+        finally: self.s.lock.release()
+        self.assertEqual(self.s.store.get('profile'), before)
+
     def test_ranking_counts_issuers_not_crosslistings(self):
         assets=portfolio.baseline()['assets']; e={**SEED[0]}; cutoff=core.dt('2026-09-15T00:00:00+08:00')
         one=[a for a in assets if a['id']=='BABA'];two=[a for a in assets if a['issuer']=='alibaba']

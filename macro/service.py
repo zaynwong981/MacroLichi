@@ -89,9 +89,9 @@ class Service:
         provider = (self.store.get("settings") or {}).get("llm_provider") or "ark"
         return provider if provider in llm.PROVIDERS else "ark"
 
-    def build(self, cutoff, use_llm=True, replay=False):
+    def build(self, cutoff, use_llm=True, replay=False, profile=None, persist=True):
         cutoff = core.dt(cutoff)
-        profile = portfolio.effective(self.store.get("profile"))
+        profile = portfolio.effective(profile if profile is not None else self.store.get("profile"))
         assets = profile["assets"]
         events = []
         for id, versions in self.store.events().items():
@@ -296,7 +296,8 @@ class Service:
             "rule_version": core.RULE_VERSION,
             "watches": self.store.watches(),
         }
-        self.store.save_report(report)
+        if persist:
+            self.store.save_report(report)
         return report
 
     def start(self, request):
@@ -406,10 +407,19 @@ class Service:
             raise
 
     def save_profile(self, body):
+        if not self.lock.acquire(blocking=False):
+            raise ValueError("正在更新报告或保存组合，请完成后再保存；本次修改尚未保存")
+        try:
+            return self._save_profile(body)
+        finally:
+            self.lock.release()
+
+    def _save_profile(self, body):
         # The simplified form owns visible fields only. Never carry another
         # security's hidden mapping over when the user changes its ticker.
         body = copy.deepcopy(body)
         refresh_report = body.pop('refresh_report', False)
+        include_report = body.pop('include_report', False)
         if not isinstance(body.get('assets'),list) or not body['assets']:
             raise ValueError('请保留关注池，至少选择一只证券')
         # Selection changes never delete the local asset universe.
@@ -437,10 +447,11 @@ class Service:
                     "exposure_basis", "基于市场的初始研究假设，未经公司业务核验"
                 )
         profile = core.validate_assets(body)
-        self.store.put("profile:" + core.digest(profile), profile)
-        self.store.put("profile", profile)
-        if refresh_report:
-            self.build(core.now(), use_llm=False)
+        # Construct first; a failed refresh must leave both saved objects intact.
+        report = self.build(core.now(), use_llm=False, profile=profile, persist=False) if refresh_report else None
+        self.store.save_profile_report(profile, report)
+        if include_report:
+            return {"profile": profile, "report": self.display_report(report)}
         return profile
 
     def save_settings(self, body):

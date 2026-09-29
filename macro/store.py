@@ -100,6 +100,16 @@ class Store:
                 (r["id"], r["created_at"], json.dumps(r, ensure_ascii=False)),
             )
 
+    def save_profile_report(self, profile, report=None):
+        """Commit the selected portfolio and its report as one local transaction."""
+        with self.connect() as c:
+            for key in ("profile:" + digest(profile), "profile"):
+                c.execute("INSERT OR REPLACE INTO kv VALUES (?,?)",
+                          (key, json.dumps(profile, ensure_ascii=False)))
+            if report is not None:
+                c.execute("INSERT OR IGNORE INTO reports VALUES (?,?,?)",
+                          (report["id"], report["created_at"], json.dumps(report, ensure_ascii=False)))
+
     def watches(self):
         with self.connect() as c:
             rows = c.execute(

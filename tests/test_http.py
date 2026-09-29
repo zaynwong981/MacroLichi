@@ -116,6 +116,21 @@ class LocalHTTP(unittest.TestCase):
         self.assertTrue(all(a['market']=='US' for a in current['report']['profile']['assets']))
         self.assertEqual(self.service.store.report(original['id'])['profile'],original['profile'])
 
+    def test_custom_save_returns_the_matching_report(self):
+        state = json.loads(self.fetch('/api/state')[1])
+        original = self.service.store.report()
+        p = state['profile']
+        p.update(selection_mode='custom', selected_ids=['00700.HK','AAPL'],
+                 simplified=True, refresh_report=True, include_report=True)
+        code, body, _ = self.fetch('/api/profile', p, {'X-Macro-Token':state['csrf']})
+        self.assertEqual(code, 200)
+        saved = json.loads(body)
+        self.assertEqual(len(saved['profile']['assets']), 15)
+        self.assertEqual([a['id'] for a in saved['report']['profile']['assets']], ['00700.HK','AAPL'])
+        self.assertEqual(saved['report']['id'], self.service.store.report()['id'])
+        self.assertEqual(self.service.store.report(original['id']), original)
+        self.assertNotIn('include_report', saved['profile'])
+
     def test_csv_import(self):
         state = json.loads(self.fetch("/api/state")[1])
         csv = "asset_id,date,close,close_at,available_at,currency,adjustment,source_url\nBABA,2026-09-08,100,2026-09-08T16:00:00-04:00,2026-09-09T00:00:00+00:00,USD,adjusted,https://example.com/prices\n"

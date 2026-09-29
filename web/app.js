@@ -26,6 +26,7 @@ let state,
   selectedEvent,
   timer,
   toastTimer;
+let savingAssets = false;
 function shortSummary(text) {
   const chars=Array.from(String(text||'').replace(/\s+/g,' ').trim());
   return chars.length<=80?chars.join(''):chars.slice(0,79).join('')+'…';
@@ -184,7 +185,7 @@ function reportView() {
   return (
     head(
       "从事件，看见关联",
-      `报告截止 ${date(r.cutoff)}`,
+      `报告截止 ${date(r.cutoff)} · ${{all:'全部资产',A:'A 股组合',HK:'港股组合',US:'美股组合',custom:'自定义组合'}[r.profile.selection_mode || 'all']} · ${r.profile.assets.length} 只资产 · ${esc(r.mode)}`,
       `${r.mode.includes("历史") ? pill(r.mode.includes("回放") ? "历史回放" : "历史样例", "amber") : r.id !== state.report?.id ? pill("历史快照", "amber") : ""}<a class="button" href="/api/export?id=${esc(r.id)}">导出 Markdown</a>${generateButton()}`,
     ) +
     (state.job.status === "running"
@@ -236,7 +237,7 @@ function assetsView() {
   const custom=draft.selection_mode==='custom';
   const selected=draft.assets.filter(selectedAsset).length;
   return head('你的关注资产','管理关注池并选择本期组合；持仓金额和权重仅保存在本机。',
-    '<button data-action="add-asset">＋ 添加证券</button><button class="primary" data-action="save-assets">保存组合</button>') +
+    `<button data-action="add-asset" ${savingAssets?'disabled':''}>＋ 添加证券</button><button class="primary" data-action="save-assets" ${savingAssets?'disabled aria-busy="true"':''}>${savingAssets?'正在保存并刷新…':'保存组合'}</button>`) +
     `<section class="panel"><div class="sectionhead"><h2>自定义关注组合</h2><span class="small muted" id="selection-count">已选 ${selected} / ${draft.assets.length} 只</span></div><div class="formgrid">
     <label>记账币种<select id="base_currency">${['CNY','HKD','USD'].map(x=>`<option ${draft.base_currency===x?'selected':''}>${x}</option>`).join('')}</select></label>
     <label>关注期限<select id="horizon">${horizons.map(([v,n])=>`<option value="${v}" ${draft.horizon===v?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
@@ -366,6 +367,7 @@ document.addEventListener("click", async (ev) => {
   const b = ev.target.closest("button,[data-view],[data-term]");
   if (!b) return;
   try {
+    if (savingAssets) { toast('正在保存组合并刷新首页，请稍候'); return; }
     if (b.dataset.term) {
       showTerm(b.dataset.term);
       return;
@@ -410,6 +412,7 @@ document.addEventListener("click", async (ev) => {
       if (!state) { toast("正在读取本地资料，请稍候"); return; }
       if (view === "assets") readDraft();
       view = b.dataset.view;
+      if (view === "report") report = state.report;
       render();
       return;
     }
@@ -496,14 +499,36 @@ document.addEventListener("click", async (ev) => {
         render();
         $('.assetedit input[data-field="id"]')?.focus();
         break;
-      case "save-assets":
+      case "save-assets": {
+        if (savingAssets) break;
         readDraft();
-        draft = await api("profile", { ...draft, simplified: true, refresh_report: true });
-        await refresh();
-        draft = structuredClone(state.profile);
-        render();
-        toast("组合已保存，本期关注组合和本地重点解读已刷新");
+        savingAssets = true;
+        // Freeze the form until the exact submitted portfolio/report returns.
+        const controls = [...document.querySelectorAll('#main input, #main select, #main button')];
+        const disabled = controls.map(control => control.disabled);
+        controls.forEach(control => { control.disabled = true; });
+        b.textContent = '正在保存并刷新…';
+        b.setAttribute('aria-busy', 'true');
+        try {
+          const saved = await api("profile", { ...draft, simplified: true, refresh_report: true, include_report: true });
+          state.profile = saved.profile;
+          state.report = report = saved.report;
+          state.history = [{id:report.id,created_at:report.created_at,cutoff:report.cutoff,mode:report.mode,event_count:report.events.length}, ...state.history.filter(r => r.id!==report.id)];
+          draft = structuredClone(saved.profile);
+          view = 'report';
+          location.hash = '';
+          render();
+          window.scrollTo({top:0, behavior:'instant'});
+          $('#main').focus({preventScroll:true});
+          toast(`已保存 ${report.profile.assets.length} 只资产，首页已刷新为本地观察框架；需要模型解读时点击「更新本期周报」`);
+        } finally {
+          savingAssets = false;
+          controls.forEach((control,i) => { control.disabled = disabled[i]; });
+          b.textContent = '保存组合';
+          b.removeAttribute('aria-busy');
+        }
         break;
+      }
       case "replay": {
         const value = $("#replay-cutoff").value;
         if (!value) throw Error("请先选择截止时间");
