@@ -1,0 +1,25 @@
+name: 使用问题或优化建议
+description: 记录一个问题，给出复现过程和希望的结果
+body:
+  - type: markdown
+    attributes:
+      value: 请勿上传真实持仓、金额、密钥或付费语料。优先使用合成示例。
+  - type: input
+    id: version
+    attributes:
+      label: 版本与页面
+      placeholder: v0.5.0 / 关注资产 / Chrome
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题、复现步骤及期望
+      placeholder: 我想完成什么 → 做了什么 → 发生什么 → 希望如何表现
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 可选证据与影响
+      placeholder: 脱敏截图、错误提示、是否阻碍任务；不上传数据库

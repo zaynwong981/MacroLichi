@@ -68,12 +68,18 @@ def calendar_summary(e):
     return chosen[:35] + ("…" if len(chosen) > 35 else "")
 
 
+def is_excluded(e):
+    return EXCLUDED_SOURCE in e.get("source_name", "") or e.get("id", "").startswith(EXCLUDED_SOURCE + "-")
+
+
 def display_event(e):
     result = dict(e)
     result["quote_clean"] = clean_content(e.get("quote", ""))
+    result["source_is_documentation"] = e.get("source_url", "").startswith("https://tushare.pro/document/")
+    result["display_phase"] = {"news": "资讯已发布", "policy": "公告已发布"}[e["kind"]] if e.get("kind") in ("news", "policy") and e.get("phase") == "已公布" else e.get("phase", "")
     result["calendar_summary"] = calendar_summary(e)
     result["cleaner_version"] = CLEANER_VERSION
-    result["display_excluded"] = EXCLUDED_SOURCE in e.get("source_name", "") or e.get("id", "").startswith(EXCLUDED_SOURCE + "-")
+    result["display_excluded"] = is_excluded(e)
     return result
 
 

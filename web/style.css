@@ -1288,3 +1288,9 @@ select[hidden] { display: none; }
 .asset-check { display:flex; align-items:center; gap:6px; white-space:nowrap; }
 .asset-unselected { border-style:dashed; }
 .assetedit input[readonly] { background:var(--bg); }
+
+/* v0.5.0: compact filtering preserves every editable asset in the form. */
+.asset-filters { display:flex; align-items:center; gap:20px; flex-wrap:wrap; }
+.asset-filters > label:first-child { flex:1; min-width:220px; }
+.assetedit[hidden] { display:none; }
+.quickstart li { margin-bottom:16px; line-height:1.7; }

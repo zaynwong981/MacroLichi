@@ -1,0 +1,16 @@
+# 文档导航
+
+| 要找什么 | 当前入口 |
+| --- | --- |
+| 产品范围与历次批准 | [PRD](../PRD.md)、[版本记录](../CHANGELOG.md) |
+| 启动与使用、来源边界 | [使用指南](使用指南.md)、[模型配置](LLM配置指南.md)、[Tushare 配置](Tushare配置指南.md) |
+| 本轮改动与验证 | [v0.5.0 计划与验收](releases/v0.5.0计划与验收.md) |
+| 用户反馈及旧验收 | [反馈表](verification_demand/产品优化反馈模板.md)、`verification_demand/` |
+| 建库、准入、去重及覆盖 | [数据字典](data/数据字典与治理规范.md)、`data/` |
+| 迭代方法与开源准备 | [持续改进](product/持续改进流程.md)、[公开发布准备](product/公开发布准备.md) |
+| 参考项目与采样研究 | `research/`；采样结果不是来源持续可用承诺 |
+| 跨平台恢复 | `background/` 原迁移包，配合 [当前增量说明](background/07-v0.5.0增量说明.md) |
+
+`background/source_docs/` 是 v0.3.1 时点的不可变迁移快照，保留作历史证据；不要把其中旧 PRD／README 当当前运行说明。最新代码在仓库根目录，最新验收在 releases 与 verification_demand。
+
+本地运行空间：`data/macro.sqlite3` 主库、`data/backups/` 恢复备份、`data/releases/` 私有验收材料、`data/governance/` 治理审计、`data/archive/` 旧测试库／日志／临时文件、`data/acceptance-v050/` 本輪隔离测试。均不提交 Git。本轮整理只移动旧验收副本、日志和临时文件，没有删除主库或备份，亦未重写历史报告。

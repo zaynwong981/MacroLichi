@@ -17,7 +17,7 @@ class Service:
         self.job = {"status": "idle", "message": ""}
         if self.store.get("profile") is None:
             self.store.put("profile", portfolio.baseline())
-        if not self.store.events():
+        if not self.store.event_count():
             self.store.upsert_events([core.sanitize_event(e) for e in SEED])
         if not self.store.report():
             self.build("2026-09-09T12:01:00+08:00", False, True)
@@ -29,20 +29,10 @@ class Service:
         return {**report, "events": [governance.display_event(e) for e in report["events"]]}
 
     def state(self):
-        all_ = self.store.events()
         return {
             "profile": self.store.get("profile"),
             "report": self.display_report(self.store.report()),
-            "history": [
-                {
-                    "id": r["id"],
-                    "created_at": r["created_at"],
-                    "cutoff": r["cutoff"],
-                    "mode": r["mode"],
-                    "event_count": len(r["events"]),
-                }
-                for r in self.store.reports()
-            ],
+            "history": self.store.report_summaries(),
             "watches": self.store.watches(),
             "feedback": self.store.feedbacks(),
             "sources": self.store.get("source_status", []),
@@ -57,7 +47,7 @@ class Service:
             "settings": self.store.get(
                 "settings", {"calendar_view": "week", "glossary": True}
             ),
-            "event_version_count": sum(len(v) for v in all_.values()),
+            "event_version_count": self.store.event_count(),
         }
 
     def remember_snapshot(self, key, value, when):
@@ -104,9 +94,8 @@ class Service:
             facts = [v for v in usable if v.get("actual") is not None]
             # A later refresh of a schedule must not erase a released value.
             e = copy.deepcopy((facts or usable)[-1])
-            if governance.display_event(e)["display_excluded"]:
+            if governance.is_excluded(e):
                 continue
-            e["quote"] = governance.clean_content(e["quote"])
             competing = [
                 v
                 for v in usable
@@ -140,6 +129,7 @@ class Service:
                     e["fact_status"] = "修订"
             if not core.in_window(e, cutoff):
                 continue
+            e["quote"] = governance.clean_content(e["quote"])
             score, matches = core.relevance(e, assets)
             if not matches:
                 continue
@@ -379,6 +369,14 @@ class Service:
         return self.job
 
     def import_data(self, body):
+        if not self.lock.acquire(blocking=False):
+            raise ValueError("已有更新或保存任务正在运行，请完成后再导入")
+        try:
+            return self._import_data(body)
+        finally:
+            self.lock.release()
+
+    def _import_data(self, body):
         typ, rows = body.get("type"), body.get("rows")
         if typ not in ["events", "prices"]:
             raise ValueError("仅支持 events 或 prices")
@@ -501,7 +499,7 @@ class Service:
                 continue
             facts = [e for e in usable if e.get("actual") is not None]
             e = copy.deepcopy(featured.get(id) or (facts or usable)[-1])
-            if governance.display_event(e)["display_excluded"]:
+            if governance.is_excluded(e):
                 continue
             # Keep raw news as research input, not as a calendar entry. Featured
             # news is still available alongside official schedules and policies.

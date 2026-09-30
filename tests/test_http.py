@@ -131,6 +131,21 @@ class LocalHTTP(unittest.TestCase):
         self.assertEqual(self.service.store.report(original['id']), original)
         self.assertNotIn('include_report', saved['profile'])
 
+    def test_job_poll_does_not_load_reports(self):
+        from unittest.mock import patch
+        with patch.object(self.service, 'state', side_effect=AssertionError('heavy state read')):
+            code, body, _ = self.fetch('/api/job')
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)['status'], 'idle')
+
+    def test_get_failure_returns_recoverable_json(self):
+        from unittest.mock import patch
+        with patch.object(self.service, 'state', side_effect=RuntimeError('private details')):
+            code, body, _ = self.fetch('/api/state')
+        self.assertEqual(code, 500)
+        self.assertIn('请稍后重试', json.loads(body)['error'])
+        self.assertNotIn('private details', body.decode())
+
     def test_csv_import(self):
         state = json.loads(self.fetch("/api/state")[1])
         csv = "asset_id,date,close,close_at,available_at,currency,adjustment,source_url\nBABA,2026-09-08,100,2026-09-08T16:00:00-04:00,2026-09-09T00:00:00+00:00,USD,adjusted,https://example.com/prices\n"

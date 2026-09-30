@@ -10,6 +10,7 @@
     <script src="/display.js" defer></script>
     <script src="/ui.js" defer></script>
     <script src="/catalog.js" defer></script>
+    <script src="/request.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -52,7 +53,7 @@
         </header>
         <main id="main" tabindex="-1"><p>正在读取本地报告…</p></main>
         <footer>
-          <span id="app-version">荔观 MacroLichi · v0.4.1</span
+          <span id="app-version">荔观 MacroLichi · v0.5.0</span
           ><span
             >AI
             生成内容可能存在错误，仅供个人研究参考，不构成投资建议。市场变化不代表单一事件的因果结果。</span
@@ -70,8 +71,9 @@
         <button data-action="close-help" aria-label="关闭使用说明">关闭</button>
       </div>
       <div class="dialogcontent">
-        <p>手册筹备中</p>
-        <p class="muted">系统架构稳定后补充完整说明。此处先保留入口。</p>
+        <ol class="quickstart"><li><strong>选组合：</strong>进入「关注资产」，按市场选择或逐只勾选，点击「保存组合」后首页按本地资料重算观察框架。</li><li><strong>读事件：</strong>切换日／周／月，点日期查看事件；「本期重点解读」可展开全部，详情中核对来源、时间与相反条件。</li><li><strong>更新解读：</strong>「更新本期周报」联网采集并调用所选模型；处理中可继续阅读，失败时保留旧报告。</li><li><strong>回看依据：</strong>「历史与复盘」打开组合快照；「数据启动台」查本地来源与覆盖，报告可导出 Markdown。</li></ol>
+        <p class="muted">报告截止、数据观测日和采集时间不同；资讯发布不等于官方指标公布。日历覆盖有限，关联是研究假设。</p>
+        <p class="muted">持仓金额与权重只留在本机；模型会收到证券资料和事件摘要。暂无自动日更。</p>
       </div>
     </dialog>
     <dialog id="glossary-dialog" aria-labelledby="glossary-title">

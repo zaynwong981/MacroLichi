@@ -16,6 +16,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/catalog.js": ("catalog.js", "text/javascript; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
+    "/request.js": ("request.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/display.js": ("display.js", "text/javascript; charset=utf-8"),
     "/logo.png": ("logo.png", "image/png"),
@@ -62,6 +63,14 @@ def handler_for(service, port):
             )
 
         def do_GET(self):
+            try:
+                self.read_route()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # The browser left; do not retry a response on a closed socket.
+            except Exception:
+                self.send(500, {"error": "本地服务暂时不可用，请稍后重试；已保存资料保留"})
+
+        def read_route(self):
             if not self.allowed():
                 return self.send(403, {"error": "仅允许本机同源访问"})
             url = urlparse(self.path)
@@ -80,6 +89,8 @@ def handler_for(service, port):
                     return self.send(200, data)
                 except (ValueError, TypeError):
                     return self.send(400, {"error":"查询参数无效或记录不存在"})
+            if url.path == "/api/job":
+                return self.send(200, dict(service.job))
             if url.path == "/api/state":
                 return self.send(200, dict(service.state(), csrf=token))
             if url.path == "/api/calendar":
@@ -190,8 +201,10 @@ def handler_for(service, port):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--workspace", type=Path, default=ROOT,
+                    help="Isolated runtime root; its data/ directory holds the database")
     args = ap.parse_args()
-    service = Service(ROOT)
+    service = Service(args.workspace.resolve())
     server = ThreadingHTTPServer(
         ("127.0.0.1", args.port), handler_for(service, args.port)
     )
