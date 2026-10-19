@@ -43,12 +43,12 @@ python3 -m venv .venv
 
 ```sh
 .venv/bin/python scripts/configure_tushare.py
-.venv/bin/python scripts/configure_llm.py --provider ark
-# 也可选择 DeepSeek；不要求同时配置两个模型
 .venv/bin/python scripts/configure_llm.py --provider deepseek
+# 也可选择火山方舟；不要求同时配置两个模型
+.venv/bin/python scripts/configure_llm.py --provider ark
 ```
 
-在「系统设置」选择已配置的模型服务，默认火山方舟。也支持 `TUSHARE_TOKEN`、`DEEPSEEK_API_KEY`、`ARK_API_KEY` 环境变量。API 访问权和模型费用由使用者管理，见 [配置指南](docs/LLM配置指南.md)。
+在「系统设置」选择已配置的模型服务，默认 DeepSeek。也支持 `TUSHARE_TOKEN`、`DEEPSEEK_API_KEY`、`ARK_API_KEY` 环境变量。API 访问权和模型费用由使用者管理，见 [配置指南](docs/LLM配置指南.md)。
 
 Mac 可双击 `scripts/start.command`；端口被占用时用 `--port 8766`。数据写入项目 `data/`。测试可用 `--workspace /tmp/macrolichi-test --port 8766` 隔离数据，模型凭证仍可能来自当前环境，不构成联网沙箱。
 

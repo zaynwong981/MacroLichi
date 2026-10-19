@@ -79,7 +79,7 @@ class LocalHTTP(unittest.TestCase):
         settings = {"calendar_view": "month", "glossary": False}
         self.assertEqual(self.fetch("/api/settings", settings)[0], 403)
         self.assertEqual(self.fetch("/api/settings", settings, token)[0], 200)
-        self.assertEqual(json.loads(self.fetch("/api/state")[1])["settings"], settings)
+        self.assertEqual(json.loads(self.fetch("/api/state")[1])["settings"], {**settings, "llm_provider":"deepseek"})
         path = (
             "/api/calendar?report_id="
             + state["report"]["id"]

@@ -45,7 +45,7 @@ class Service:
             "job": dict(self.job),
             "version": core.VERSION,
             "settings": self.store.get(
-                "settings", {"calendar_view": "week", "glossary": True}
+                "settings", {"calendar_view": "week", "glossary": True, "llm_provider": llm.DEFAULT_PROVIDER}
             ),
             "event_version_count": self.store.event_count(),
         }
@@ -75,9 +75,9 @@ class Service:
         return self.store.get(key, default)
 
     def llm_provider(self):
-        """模型服务来自系统设置；未配置或未知值使用火山方舟。"""
-        provider = (self.store.get("settings") or {}).get("llm_provider") or "ark"
-        return provider if provider in llm.PROVIDERS else "ark"
+        """模型服务来自系统设置；未配置或未知值使用 DeepSeek。"""
+        provider = (self.store.get("settings") or {}).get("llm_provider") or llm.DEFAULT_PROVIDER
+        return provider if provider in llm.PROVIDERS else llm.DEFAULT_PROVIDER
 
     def build(self, cutoff, use_llm=True, replay=False, profile=None, persist=True):
         cutoff = core.dt(cutoff)
@@ -462,10 +462,11 @@ class Service:
         # 兼容旧客户端：未携带 llm_provider 时保留已保存的模型服务选择。
         merged = dict(self.store.get("settings") or {})
         merged.update(body)
+        merged.setdefault("llm_provider", llm.DEFAULT_PROVIDER)
         if (
             merged.get("calendar_view") not in ["day", "week", "month"]
             or type(merged.get("glossary")) is not bool
-            or merged.get("llm_provider", "ark") not in ["deepseek", "ark"]
+            or merged.get("llm_provider", llm.DEFAULT_PROVIDER) not in ["deepseek", "ark"]
         ):
             raise ValueError("设置无效，请选择日、周或月视图")
         self.store.put("settings", merged)

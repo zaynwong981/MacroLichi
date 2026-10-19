@@ -271,8 +271,8 @@ function readDraft() {
   if(draft.selection_mode==='custom') draft.selected_ids=selected;
 }
 function settingsView() {
-  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "ark" };
-  const provider = settings.llm_provider || "ark";
+  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "deepseek" };
+  const provider = settings.llm_provider || "deepseek";
   return (
     head(
       "系统设置",
@@ -290,7 +290,7 @@ function settingsView() {
       )
       .join(
         "",
-      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><label>解读模型服务<select id="setting-provider"><option value="deepseek" ${provider === "deepseek" ? "selected" : ""}>DeepSeek</option><option value="ark" ${provider === "ark" ? "selected" : ""}>火山方舟 Agent Plan（ark-code-latest）</option></select></label><div class="setting-gap" role="presentation"></div><dl><dt>DeepSeek</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>火山引擎 Agent Plan</dt><dd>${state.credentials.ark ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">模型服务在下次生成解读时生效。配置状态不代表当前网络连通。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向所选模型服务（DeepSeek 或火山引擎）发送证券代码、名称、关联主题和事件摘要，不发送权重或持仓金额。</p><p class="small muted">日历切换与阅读设置不会触发模型调用。每日自动更新暂未开放。</p></section></div>`
+      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><label>解读模型服务<select id="setting-provider"><option value="deepseek" ${provider === "deepseek" ? "selected" : ""}>DeepSeek（deepseek-flash）</option><option value="ark" ${provider === "ark" ? "selected" : ""}>火山方舟 Agent Plan（ark-code-latest）</option></select></label><div class="setting-gap" role="presentation"></div><dl><dt>DeepSeek</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>火山引擎 Agent Plan</dt><dd>${state.credentials.ark ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">模型服务在下次生成解读时生效。配置状态不代表当前网络连通。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向所选模型服务（DeepSeek 或火山引擎）发送证券代码、名称、关联主题和事件摘要，不发送权重或持仓金额。</p><p class="small muted">日历切换与阅读设置不会触发模型调用。每日自动更新暂未开放。</p></section></div>`
   );
 }
 function historyView() {
@@ -493,7 +493,7 @@ document.addEventListener("click", async (ev) => {
         await api("settings", {
           calendar_view: $("#setting-calendar").value,
           glossary: $("#setting-glossary").checked,
-          llm_provider: $("#setting-provider")?.value || "ark",
+          llm_provider: $("#setting-provider")?.value || "deepseek",
         });
         await refresh(false);
         calendarMode = state.settings.calendar_view;

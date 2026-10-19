@@ -6,7 +6,9 @@ import concurrent.futures
 from .core import RULE_VERSION
 from .sources import request, secret, SourceError
 
-MODEL = "deepseek-v4-flash"
+MODEL = "deepseek-flash"
+DEFAULT_PROVIDER = "deepseek"
+PRICING_CHECKED = "2026-10-19"
 PRICING_URL = "https://api-docs.deepseek.com/quick_start/pricing"
 
 # v0.3.2 需求04：模型服务可切换。火山引擎必须走 Agent Plan 订阅端点
@@ -52,7 +54,7 @@ def parse_content(content):
 
 
 def cost_bound(usage, model):
-    # Verified 2026-09-11 peak rates, conservatively assume every input token misses cache.
+    # Rechecked 2026-10-19 USD peak rates; conservatively assume all input misses cache.
     if model != "deepseek-flash":
         return None
     return round(
@@ -251,7 +253,7 @@ def generate_batch(events, batch_index=0, provider="deepseek"):
                 "cost_estimate": cost_bound(usage, raw.get("model")),
                 "cost_currency": "USD" if provider == "deepseek" else None,
                 "pricing_source": PRICING_URL if provider == "deepseek" else None,
-                "pricing_checked": "2026-09-11" if provider == "deepseek" else None,
+                "pricing_checked": PRICING_CHECKED if provider == "deepseek" else None,
                 "cost_note": config["pricing_note"],
                 "rule_version": RULE_VERSION,
             }
@@ -345,7 +347,7 @@ def generate(events, provider="deepseek"):
         "cost_estimate": cost_bound(usage, model) if len(runs) == len(groups) else None,
         "cost_currency": "USD" if provider == "deepseek" else None,
         "pricing_source": PRICING_URL if provider == "deepseek" else None,
-        "pricing_checked": "2026-09-11" if provider == "deepseek" else None,
+        "pricing_checked": PRICING_CHECKED if provider == "deepseek" else None,
         "cost_note": config["pricing_note"],
         "rule_version": RULE_VERSION,
         "warnings": warnings,
