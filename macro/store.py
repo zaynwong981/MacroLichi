@@ -32,6 +32,8 @@ class Store:
         os.chmod(self.path, 0o600)
         from .governance import initialize
         initialize(self)
+        from .housing import initialize as initialize_housing
+        initialize_housing(self)
 
     def connect(self):
         c = sqlite3.connect(self.path, timeout=15, factory=ClosingConnection)

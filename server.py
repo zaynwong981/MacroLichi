@@ -9,10 +9,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from macro.service import Service, markdown
-from macro import catalog
+from macro import catalog, housing
 
 ROOT = Path(__file__).resolve().parent
 STATIC = {
+    "/housing.js": ("housing.js", "text/javascript; charset=utf-8"),
     "/": ("index.html", "text/html; charset=utf-8"),
     "/catalog.js": ("catalog.js", "text/javascript; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
@@ -91,6 +92,11 @@ def handler_for(service, port):
                     return self.send(400, {"error":"查询参数无效或记录不存在"})
             if url.path == "/api/job":
                 return self.send(200, dict(service.job))
+            if url.path == '/api/housing':
+                try:
+                    return self.send(200,service.housing_overview(q.get('city',['深圳'])[0],q.get('market',['second'])[0],q.get('area',['all'])[0]))
+                except (ValueError,TypeError):
+                    return self.send(400,{'error':'城市或住宅类型、面积档无效'})
             if url.path == "/api/state":
                 return self.send(200, dict(service.state(), csrf=token))
             if url.path == "/api/calendar":
@@ -156,6 +162,12 @@ def handler_for(service, port):
                 route = urlparse(self.path).path
                 if route == "/api/generate":
                     result = service.start(body)
+                elif route == '/api/housing/profile':
+                    result = service.save_housing(body)
+                elif route == '/api/housing/scenario':
+                    result = housing.mortgage(body)
+                elif route == '/api/housing/collect':
+                    result = service.collect_housing(body)
                 elif route == "/api/profile":
                     result = service.save_profile(body)
                 elif route == "/api/settings":

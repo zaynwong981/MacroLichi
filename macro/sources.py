@@ -20,6 +20,7 @@ _CAPTURE = threading.local()
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
+    "www.sz.gov.cn",
     "www.federalreserve.gov",
     "www.stats.gov.cn",
     "www.bea.gov",

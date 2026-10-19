@@ -1294,3 +1294,35 @@ select[hidden] { display: none; }
 .asset-filters > label:first-child { flex:1; min-width:220px; }
 .assetedit[hidden] { display:none; }
 .quickstart li { margin-bottom:16px; line-height:1.7; }
+/* Housing uses the existing research workspace palette and spacing. */
+.housing-controls,.housing-form-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:end}
+.housing-controls label,.housing-form-grid label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:13px;color:var(--muted)}
+.housing-controls select,.housing-form-grid input,.housing-form-grid select{width:100%;min-width:0}
+.housing-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:20px 0}
+.housing-stats .panel{display:flex;flex-direction:column;gap:5px;margin:0}
+.housing-number{font-size:32px;color:var(--accent);font-variant-numeric:tabular-nums}
+.housing-chart{display:block;width:100%;height:auto;margin:20px 0 5px;overflow:visible}
+.housing-chart text{font-size:12px;fill:var(--muted)}
+.housing-line{stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round}
+.housing-zero{stroke:#c7c7d0;stroke-dasharray:5 5}
+.housing-dot{fill:var(--accent)}
+.housing-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:18px}
+.housing-comparison h3{margin-top:8px}
+.housing-comparison p{margin:8px 0}
+#housing-market-view>.panel,#housing-documents>.panel,#housing-app>div>section{margin-bottom:20px}
+.housing-city-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;max-height:240px;overflow:auto;margin:16px 0}
+.housing-city-grid label{display:flex;gap:6px;align-items:center;font-size:13px;white-space:nowrap}
+.housing-city-grid input{width:auto;margin:0}
+.housing-property{border:1px solid var(--line);border-radius:10px;margin:16px 0;padding:18px;min-width:0}
+.housing-property legend{padding:0 8px;font-weight:600}
+.housing-property>label{display:flex;align-items:center;gap:8px;margin:16px 0}
+.housing-property>label input{width:auto}
+.housing-form-grid{margin-bottom:18px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#housing-scenario-result:empty{display:none}
+#housing-scenario-result{margin-top:18px}
+.housing-report{margin-bottom:22px}
+@media(max-width:1000px){.housing-controls,.housing-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.housing-city-grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:600px){.housing-stats{grid-template-columns:1fr}.housing-stats .panel{padding:18px}.housing-controls,.housing-form-grid{grid-template-columns:1fr}.housing-city-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.housing-property{padding:12px}.housing-comparison{grid-template-columns:1fr 1fr}}
+.housing-property-paths{margin:20px 0}
+.housing-property-path{padding:16px;border:1px solid var(--line);border-radius:10px;background:#fff;margin:12px 0}
+.housing-property-path p{margin:6px 0}

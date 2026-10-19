@@ -53,6 +53,22 @@ class LocalHTTP(unittest.TestCase):
         )
         self.assertEqual(self.fetch("/api/generate", {})[0], 403)
 
+    def test_housing_routes_privacy_and_validation(self):
+        state=json.loads(self.fetch('/api/state')[1])
+        token={'X-Macro-Token':state['csrf']}
+        self.assertEqual(self.fetch('/housing.js')[0],200)
+        self.assertEqual(self.fetch('/api/housing?city=%E6%B7%B1%E5%9C%B3')[0],200)
+        self.assertEqual(self.fetch('/api/housing?city=INVALID')[0],400)
+        for route in ['profile','scenario','collect']:
+            self.assertEqual(self.fetch('/api/housing/'+route,{})[0],403)
+        self.assertEqual(self.fetch('/api/housing/profile',{'cities':[{}]},token)[0],400)
+        status,body,_=self.fetch('/api/housing/profile',{'cities':['深圳','广州'],'properties':[]},token)
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)['report']['housing']['profile']['cities'],['深圳','广州'])
+        status,body,_=self.fetch('/api/housing/scenario',{'balance':12000,'months':12,'rate':0,'delta_bp':0},token)
+        self.assertEqual(status,200);self.assertEqual(json.loads(body)['current']['first'],1000)
+        self.assertEqual(self.fetch('/api/housing/scenario',{'balance':10,'months':0,'rate':2},token)[0],400)
+
     def test_mutation_and_export(self):
         status, b, h = self.fetch("/api/state")
         self.assertEqual(status, 200)

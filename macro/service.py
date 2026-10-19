@@ -5,7 +5,7 @@ import json
 import threading
 import time
 from datetime import datetime, timedelta
-from . import core, llm, sources, governance, portfolio
+from . import core, llm, sources, governance, portfolio, housing
 from .sample import SEED
 from .store import Store
 
@@ -79,7 +79,7 @@ class Service:
         provider = (self.store.get("settings") or {}).get("llm_provider") or llm.DEFAULT_PROVIDER
         return provider if provider in llm.PROVIDERS else llm.DEFAULT_PROVIDER
 
-    def build(self, cutoff, use_llm=True, replay=False, profile=None, persist=True):
+    def build(self, cutoff, use_llm=True, replay=False, profile=None, persist=True, housing_profile=None):
         cutoff = core.dt(cutoff)
         profile = portfolio.effective(profile if profile is not None else self.store.get("profile"))
         assets = profile["assets"]
@@ -208,6 +208,7 @@ class Service:
         if fx and core.dt(fx["fetched_at"]) > cutoff:
             fx = None
         provider = self.llm_provider()
+        housing_snapshot = housing.snapshot(self.store, cutoff.isoformat(), housing_profile)
         key = core.digest(
             {
                 "cutoff": cutoff.isoformat(),
@@ -219,6 +220,7 @@ class Service:
                 "watches": self.store.watches(),
                 "llm": provider if use_llm else False,
                 "rules": core.RULE_VERSION,
+                "housing": housing_snapshot,
             }
         )
         prior = self.store.report(key)
@@ -285,6 +287,7 @@ class Service:
             "run": run,
             "rule_version": core.RULE_VERSION,
             "watches": self.store.watches(),
+            "housing": housing_snapshot,
         }
         if persist:
             self.store.save_report(report)
@@ -472,6 +475,43 @@ class Service:
         self.store.put("settings", merged)
         return merged
 
+    def housing_overview(self, city='深圳', market='second', area='all'):
+        result=housing.overview(self.store,city,market,area)
+        result['totals']=housing.asset_totals(self.store,financial=portfolio.effective(self.store.get('profile')))
+        return result
+
+    def save_housing(self, body):
+        if not self.lock.acquire(blocking=False):
+            raise ValueError('已有更新任务，请完成后再保存；房产草稿仍保留')
+        try:
+            conf=housing.validate_profile(body)
+            report=self.build(core.now(),False,persist=False,housing_profile=conf)
+            history=self.store.get('housing_profile_history',[])
+            history.append({'at':core.now(),'value':conf})
+            with self.store.connect() as c:
+                for key,value in [('housing_profile',conf),('housing_profile_history',history),('current_report_id',report['id'])]:
+                    c.execute('INSERT OR REPLACE INTO kv VALUES (?,?)',(key,json.dumps(value,ensure_ascii=False)))
+                c.execute('INSERT OR IGNORE INTO reports VALUES (?,?,?)',(report['id'],report['created_at'],json.dumps(report,ensure_ascii=False)))
+            return {'profile':conf,'report':self.display_report(report)}
+        finally:
+            self.lock.release()
+
+    def collect_housing(self, body):
+        if not self.lock.acquire(blocking=False):raise ValueError('已有更新任务正在运行')
+        self.job={'status':'running','kind':'housing','message':'连接官方房产来源','started_at':core.now()}
+        def worker():
+            try:
+                from .housing_collect import collect, collect_documents
+                result=collect(self.store,lambda m:self.job.update(message=m),refresh=body.get('refresh',False) is True)
+                documents_result=collect_documents(self.store)
+                r=self.build(core.now(),False)
+                self.job.update(status='done',message=f"房产来源已检查：{len(result.get('missing',[]))} 个缺月，{len(result.get('errors',[]))} 项公报失败，{len(documents_result['errors'])} 项政策/LPR来源未更新；本地周报已保存",report_id=r['id'])
+            except Exception as e:
+                self.job.update(status='error',message='房产采集未完成，已有基线保留：'+(str(e) if isinstance(e,(ValueError,sources.SourceError)) else type(e).__name__))
+            finally:self.lock.release()
+        threading.Thread(target=worker,daemon=True).start()
+        return dict(self.job)
+
     def calendar(self, report_id, start, end):
         """Read saved schedules as of this report, including non-featured events.
 
@@ -571,6 +611,14 @@ class Service:
                     "evidence_ids": [id],
                 }
             result.append(governance.display_event(e))
+        # Housing publications have one event per month and never consume the
+        # seven equity interpretation slots or include personal loan amounts.
+        if r.get('housing'):
+            for e in housing.calendar_events(self.store,r['cutoff'],r['housing']['profile']['cities']):
+                day=e['calendar_date']
+                bounds['first']=min(bounds['first'] or day,day)
+                bounds['last']=max(bounds['last'] or day,day)
+                if start<=day<=end:result.append(governance.display_event(e))
         return {
             "report_id": r["id"],
             "cutoff": r["cutoff"],
@@ -753,6 +801,19 @@ def markdown(r):
                 + safe(v["fact_status"])
             )
     out.append("\n## 保存时的观察任务")
+    out.append('\n## 房产观察快照')
+    h=r.get('housing')
+    if not h:
+        out.append('该快照尚未包含房产模块。')
+    else:
+        out.append('统计期：'+safe(h.get('month') or '尚无可得公报')+'；'+safe(h['note']))
+        for f in h['facts']:
+            out.append(f"- {safe(f['city'])} · {housing.TYPES[f['market']]}：环比 {housing.change_text(f['mom'])}，同比 {housing.change_text(f['yoy'])}。")
+        if h.get('release'):
+            out.append('来源：'+h['release']['source_url']+'；本机可得：'+h['release']['known_at'])
+        for d in h['documents']:
+            out.append('- '+safe(d['title'])+' · '+d['source_url'])
+        out.append('个人房产估值、贷款余额与别名未包含在此导出中。')
     out.extend(
         "- " + safe(w["text"]) + " · " + w["status"] + " · " + safe(w.get("note", ""))
         for w in r["watches"]

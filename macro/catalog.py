@@ -51,7 +51,10 @@ def overview(store):
         latest = c.execute('SELECT max(fetched_at) FROM raw_responses').fetchone()[0]
         quality = [dict(r) for r in c.execute('WITH current AS ('+MODELS['events']+') SELECT quality_status,count(*) AS count FROM current GROUP BY quality_status')]
         versions = c.execute('SELECT count(*) FROM events').fetchone()[0]
-    return {'counts':counts,'sources':sources,'latest_collection':latest,'read_at':core.now(),'event_versions':versions,'quality':quality}
+        housing=dict(c.execute('SELECT count(DISTINCT month) months,min(month) first,max(month) last FROM housing_releases').fetchone())
+        housing['facts']=c.execute('SELECT count(*) FROM housing_facts').fetchone()[0]
+        housing['documents']=c.execute('SELECT count(DISTINCT id) FROM housing_documents').fetchone()[0]
+    return {'counts':counts,'sources':sources,'latest_collection':latest,'read_at':core.now(),'event_versions':versions,'quality':quality,'housing':housing}
 
 
 def records(store, kind='events', source='', query='', page=1):

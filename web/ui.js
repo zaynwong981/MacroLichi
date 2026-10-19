@@ -1,6 +1,7 @@
 "use strict";
 const UI = (() => {
   const paths = {
+    housing: '<path d="m3 10 9-7 9 7v11H3zM9 21v-8h6v8"/>',
     catalog: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     report: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4m8-4v4M4 11h16m-12 4h3m2 0h3"/>',
     assets: '<path d="M12 2v20m5-16H9a4 4 0 0 0 0 8h6a4 4 0 0 1 0 8H6"/>',
@@ -39,6 +40,7 @@ const UI = (() => {
       button.setAttribute("aria-expanded", "false");
       const label = select.closest("label")?.firstChild?.textContent?.trim() || "选择选项";
       function sync() {
+        button.disabled = select.disabled;
         button.replaceChildren(document.createTextNode(select.selectedOptions[0]?.textContent || "请选择"));
         button.insertAdjacentHTML("beforeend", icon("down"));
         button.setAttribute("aria-label", label + "：" + button.textContent);
@@ -47,6 +49,10 @@ const UI = (() => {
       select.hidden = true;
       select.after(button);
       select.addEventListener("change", sync);
+      // Async data modules may populate options or disable their whole form
+      // after the initial mount. Keep the visible control in sync as well.
+      const observer = new MutationObserver(sync);
+      observer.observe(select,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled']});
       function open() {
         close();
         const menu = document.createElement("div");
@@ -79,7 +85,7 @@ const UI = (() => {
         menu.style.maxHeight = Math.max(0, Math.min(280, down ? below : above)) + "px";
         if (down) menu.style.top = rect.bottom + 6 + "px";
         else menu.style.bottom = window.innerHeight - rect.top + 6 + "px";
-        active = {button, menu};
+        active = {button, menu, anchorTop:rect.top, anchorLeft:rect.left};
         button.setAttribute("aria-expanded", "true");
         button.setAttribute("aria-controls", menu.id);
         const enabled = choices.filter((x) => !x.disabled);
@@ -106,7 +112,12 @@ const UI = (() => {
   });
   window.addEventListener("resize", () => close());
   document.addEventListener("scroll", (e) => {
-    if (active && !active.menu.contains(e.target)) close();
+    if (active && !active.menu.contains(e.target)) {
+      const rect=active.button.getBoundingClientRect();
+      // A queued scroll event from bringing the control into view should not
+      // close a menu that was positioned after that scroll already happened.
+      if(Math.abs(rect.top-active.anchorTop)>1 || Math.abs(rect.left-active.anchorLeft)>1) close();
+    }
   }, true);
   document.querySelectorAll(".nav").forEach((button) => {
     button.insertAdjacentHTML("afterbegin", icon(button.dataset.view));

@@ -13,6 +13,7 @@ const $ = (s) => document.querySelector(s),
         })[c],
     );
 const names = {
+  housing: "房产观察",
   catalog: "数据启动台",
   report: "事件日历",
   assets: "关注资产",
@@ -21,7 +22,7 @@ const names = {
 };
 let state,
   report,
-  view = location.hash === "#catalog" ? "catalog" : "report",
+  view = ['catalog','housing'].includes(location.hash.slice(1)) ? location.hash.slice(1) : "report",
   draft,
   selectedEvent,
   timer,
@@ -180,7 +181,7 @@ function reportView() {
     (state.job.status === "running"
       ? `<div class="banner job" role="status">${esc(state.job.message)} · 已保存的报告仍可阅读</div>`
       : "") +
-    calendarView() +
+    Housing.reportPanel(r.housing) + calendarView() +
     `<section id="day-events" tabindex="-1"><div class="sectionhead"><h2>${selected ? selected.replaceAll("-", "/") + " 的事件" : "当前日历事件"}</h2><div class="actions"><span class="small muted">${calendarLoading ? "读取中" : list.length + " 项"}</span>${calendarSelection ? '<button class="textbutton" data-action="calendar-clear">查看当前范围</button>' : ""}</div></div><div class="panel">${calendarLoading ? '<p class="muted">正在读取日程…</p>' : calendarError ? '<p class="muted">日历暂未读取成功，请重试。</p>' : list.length ? eventRows(list) : '<p class="empty-text">该日期范围没有已保存事件，不代表没有宏观事件发生。</p>'}</div></section>
   <div class="sectionhead"><h2>本期重点解读</h2><div class="actions"><span class="small muted">显示 ${showAllPriorities ? events.length : Math.min(3,events.length)} / ${events.length} 项 · 按关注资产关联排序</span>${events.length > 3 ? `<button class="textbutton" data-action="toggle-priorities" aria-expanded="${showAllPriorities}">${showAllPriorities ? '收起' : '展开全部'}</button>` : ''}</div></div>
   <div class="priorities">${events
@@ -313,6 +314,7 @@ function render() {
     .forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   $("#breadcrumb").textContent = names[view];
   $("#main").innerHTML = {
+    housing: Housing.view,
     catalog: Catalog.view,
     report: reportView,
     assets: assetsView,
@@ -322,6 +324,10 @@ function render() {
   present($("#main"));
   UI.enhanceSelects($("#main"));
   if (view === "catalog") Catalog.mount($("#main"));
+  if (view === "housing") Housing.mount($("#main"),api,async (saved)=>{
+    if(saved) {state.report=report=saved.report;}
+    await refresh(true);
+  },toast);
   if (view === "assets") filterAssets();
 }
 function field(label, value) {
@@ -428,6 +434,7 @@ document.addEventListener("click", async (ev) => {
       if (!state) { toast("正在读取本地资料，请稍候"); return; }
       if (view === "assets") readDraft();
       view = b.dataset.view;
+      history.replaceState(null,'', ['catalog','housing'].includes(view) ? '#'+view : location.pathname);
       if (view === "report") report = state.report;
       render();
       window.scrollTo({top:0, behavior:'instant'});
@@ -591,6 +598,14 @@ refresh()
   .catch((e) => {
     $('#main').innerHTML = `<div class="panel"><p>无法读取本地服务：${esc(e.message)}</p><button data-action="retry-load">重新连接</button></div>`;
   });
+
+window.addEventListener('hashchange',()=>{
+  if(!state)return;
+  if(view==='assets')readDraft();
+  view=['catalog','housing'].includes(location.hash.slice(1))?location.hash.slice(1):'report';
+  if(view==='report')report=state.report;
+  render();
+});
 
 if (document.modelContext?.registerTool) {
   const lifecycle = new AbortController();
