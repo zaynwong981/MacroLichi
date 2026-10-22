@@ -8,7 +8,7 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 RULE_VERSION = "2026-09-28.4"
 UTC = timezone.utc
 CN = ZoneInfo("Asia/Shanghai")

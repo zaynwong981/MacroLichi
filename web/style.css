@@ -1326,3 +1326,27 @@ select[hidden] { display: none; }
 .housing-property-paths{margin:20px 0}
 .housing-property-path{padding:16px;border:1px solid var(--line);border-radius:10px;background:#fff;margin:12px 0}
 .housing-property-path p{margin:6px 0}
+/* v0.6.1: region navigation and inspectable housing trends. */
+.housing-city-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
+.housing-city-region{min-width:0;margin:0;padding:10px 14px 14px;border:1px solid var(--line);border-radius:10px}
+.housing-city-region legend{padding:0 6px;font-size:13px;font-weight:600;color:var(--accent)}
+.housing-city-region .housing-city-grid{grid-template-columns:repeat(4,minmax(0,1fr));max-height:none;overflow:visible;margin:0;gap:10px 6px}
+.housing-chart-wrap{position:relative;padding-top:20px}
+.housing-chart-wrap .housing-chart{margin:0}
+.housing-chart-hit{fill:transparent;cursor:crosshair}
+.housing-chart-hit:hover,.housing-chart-hit.is-active{fill:#a62c4610;stroke:var(--accent);stroke-width:1;stroke-dasharray:3 3}
+.housing-chart-hit:focus-visible{outline:none;stroke:var(--accent);stroke-width:2}
+.housing-chart-tooltip{position:absolute;z-index:4;max-width:calc(100% - 16px);width:260px;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px #24242a20;pointer-events:none;font-size:13px}
+.housing-chart-tooltip[hidden]{display:none}
+.housing-chart-tooltip dl{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0 0}
+.housing-chart-tooltip dt{color:var(--muted)}
+.housing-chart-tooltip dd{margin:0;font-size:17px;font-weight:600}
+.housing-chart-tooltip dd small{display:block;color:var(--muted);font-size:11px;font-weight:400}
+.housing-chart-tooltip .is-selected dd{color:var(--accent)}
+.housing-chart-hint{margin:0 0 12px}
+#housing-coverage-slot{margin-top:28px}
+#report-assets>.sectionhead{border-bottom:1px solid var(--line);padding-bottom:12px}
+#report-assets>.columns>section>.sectionhead:first-child{margin-top:0}
+#report-assets .housing-report{margin-top:24px}
+@media(max-width:1000px){.housing-city-region .housing-city-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){.housing-city-groups{grid-template-columns:1fr}.housing-city-region .housing-city-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
