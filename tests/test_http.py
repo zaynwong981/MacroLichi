@@ -59,6 +59,10 @@ class LocalHTTP(unittest.TestCase):
         self.assertEqual(self.fetch('/housing.js')[0],200)
         self.assertEqual(self.fetch('/api/housing?city=%E6%B7%B1%E5%9C%B3')[0],200)
         self.assertEqual(self.fetch('/api/housing?city=INVALID')[0],400)
+        status,body,_=self.fetch('/api/housing/archive')
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)['history'],[])
+        self.assertEqual(self.fetch('/api/housing/archive?city=INVALID')[0],400)
         for route in ['profile','scenario','collect']:
             self.assertEqual(self.fetch('/api/housing/'+route,{})[0],403)
         self.assertEqual(self.fetch('/api/housing/profile',{'cities':[{}]},token)[0],400)
@@ -95,7 +99,7 @@ class LocalHTTP(unittest.TestCase):
         settings = {"calendar_view": "month", "glossary": False}
         self.assertEqual(self.fetch("/api/settings", settings)[0], 403)
         self.assertEqual(self.fetch("/api/settings", settings, token)[0], 200)
-        self.assertEqual(json.loads(self.fetch("/api/state")[1])["settings"], {**settings, "llm_provider":"deepseek"})
+        self.assertEqual(json.loads(self.fetch("/api/state")[1])["settings"], {**settings, "llm_provider":"ark"})
         path = (
             "/api/calendar?report_id="
             + state["report"]["id"]

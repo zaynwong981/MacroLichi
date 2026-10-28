@@ -38,7 +38,7 @@ class PortfolioRevision(unittest.TestCase):
         saved=self.s.save_profile(p)
         self.assertEqual(saved['assets'][0]['holding'],12345.67)
         self.assertEqual(saved['assets'][0]['weight'],15.5)
-        self.assertEqual(self.s.llm_provider(),'deepseek')
+        self.assertEqual(self.s.llm_provider(),'ark')
 
     def test_failed_refresh_preserves_profile_report_and_releases_lock(self):
         before = self.s.store.get('profile')

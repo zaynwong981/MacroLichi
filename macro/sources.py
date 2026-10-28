@@ -23,6 +23,7 @@ ALLOWED = {
     "www.sz.gov.cn",
     "www.federalreserve.gov",
     "www.stats.gov.cn",
+    "api.so-gov.cn",  # Public search API linked by the NBS website.
     "www.bea.gov",
     "www.bls.gov",
     "www.pbc.gov.cn",
@@ -73,6 +74,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def secret(name):
+    if os.environ.get("MACROLICHI_OFFLINE_DEMO") == "1":
+        return ""
     if os.environ.get(name):
         return os.environ[name]
     p = ROOT / ".env.local"
@@ -87,7 +90,9 @@ def secret(name):
     return ""
 
 
-def request(url, payload=None, headers=None, timeout=18):
+def request(url, payload=None, headers=None, timeout=18, form=False):
+    if os.environ.get("MACROLICHI_OFFLINE_DEMO") == "1":
+        raise SourceError("离线合成体验模式不连接数据源或模型服务")
     parsed = urlparse(url)
     if (
         parsed.scheme != "https"
@@ -103,15 +108,23 @@ def request(url, payload=None, headers=None, timeout=18):
     }
     h.update(headers or {})
     if payload is not None:
-        h["Content-Type"] = "application/json"
+        h["Content-Type"] = "application/x-www-form-urlencoded" if form else "application/json"
+    if form:
+        from urllib.parse import urlencode
+        body = urlencode(payload).encode()
+    else:
+        body = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(
         url,
-        data=json.dumps(payload).encode() if payload is not None else None,
+        data=body,
         headers=h,
     )
     try:
         max_bytes = 32_000_000 if parsed.hostname == "api.tushare.pro" else 8_000_000
-        with urllib.request.build_opener(NoRedirect).open(
+        handlers = [NoRedirect]
+        if os.environ.get("MACROLICHI_NO_SYSTEM_PROXY") == "1":
+            handlers.append(urllib.request.ProxyHandler({}))
+        with urllib.request.build_opener(*handlers).open(
             req, timeout=timeout
         ) as response:
             raw = response.read(max_bytes + 1)

@@ -7,18 +7,18 @@ from macro.sample import SEED
 from macro.service import Service
 
 
-class DeepSeekDefault(unittest.TestCase):
+class ProviderDefaults(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.service = Service(self.tmp.name)
 
-    def test_new_install_and_missing_or_invalid_provider_default_to_deepseek(self):
-        self.assertEqual(self.service.llm_provider(), 'deepseek')
-        self.assertEqual(self.service.state()['settings']['llm_provider'], 'deepseek')
+    def test_new_install_and_missing_or_invalid_provider_default_to_ark(self):
+        self.assertEqual(self.service.llm_provider(), 'ark')
+        self.assertEqual(self.service.state()['settings']['llm_provider'], 'ark')
         for provider in [None, '', 'unknown']:
             self.service.store.put('settings', {'llm_provider': provider})
-            self.assertEqual(self.service.llm_provider(), 'deepseek')
+            self.assertEqual(self.service.llm_provider(), 'ark')
 
     def test_switch_persists_preserving_reader_preferences_and_reports(self):
         old_report = self.service.store.report()
@@ -46,7 +46,7 @@ class DeepSeekDefault(unittest.TestCase):
             analyses = [llm.fallback(e) for e in events]
             return json.dumps({'model':'deepseek-flash','usage':{},'choices':[{'finish_reason':'stop','message':{'content':json.dumps({'analyses':analyses},ensure_ascii=False)}}]})
         with patch.object(llm,'secret',return_value='synthetic'), patch.object(llm,'request',side_effect=response), patch('pathlib.Path.write_text'):
-            results, run = llm.generate_batch([event],provider=self.service.llm_provider())
+            results, run = llm.generate_batch([event],provider='deepseek')
         self.assertEqual(payloads[0]['model'], 'deepseek-flash')
         self.assertEqual(payloads[0]['thinking'], {'type':'disabled'})
         self.assertEqual(payloads[0]['response_format'], {'type':'json_object'})

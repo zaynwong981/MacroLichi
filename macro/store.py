@@ -34,6 +34,8 @@ class Store:
         initialize(self)
         from .housing import initialize as initialize_housing
         initialize_housing(self)
+        from .housing_archive import initialize as initialize_archive
+        initialize_archive(self)
 
     def connect(self):
         c = sqlite3.connect(self.path, timeout=15, factory=ClosingConnection)

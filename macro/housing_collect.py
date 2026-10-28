@@ -11,7 +11,7 @@ DIRECTORY = 'https://www.stats.gov.cn/sj/zxfb/'
 SOURCE = '国家统计局70城'
 
 
-def months(start='2020-01', end=None):
+def months(start='2011-01', end=None):
     now = core.dt(core.now())
     index = now.year*12 + now.month-2
     end = end or f'{index//12:04d}-{index%12+1:02d}'
@@ -26,6 +26,7 @@ def discover(store, capture, progress, max_pages=150):
     seed=Path(__file__).resolve().parents[1]/'resources'/'housing_sources.json'
     manifest=json.loads(seed.read_text()) if seed.exists() else {}
     manifest.update(store.get('housing_manifest',{}))
+    manifest = {m:('https://' + url[7:] if url.startswith('http://www.stats.gov.cn/') else url) for m,url in manifest.items()}
     targets=set(months())
     # Re-read first page for new releases. Saved old links survive restarts.
     checkpoint=store.get('housing_discovery_page',0)
@@ -72,8 +73,16 @@ def collect(store, progress=lambda msg:None, discover_pages=150, refresh=False):
         for i,month in enumerate(todo):
             progress(f'采集70城：{month} · {i+1}/{len(todo)}')
             try:
-                raw=sources.request(manifest[month],timeout=25)
-                raw_id=capture.raw(SOURCE,manifest[month],None,raw)
+                cached = None
+                if not refresh and month != latest:
+                    with store.connect() as c:
+                        cached = c.execute('SELECT r.id,o.gzip_body FROM raw_responses r JOIN raw_objects o USING(sha256) WHERE r.url=? ORDER BY r.rowid DESC LIMIT 1',(manifest[month],)).fetchone()
+                if cached:
+                    import gzip
+                    raw_id = cached['id']; raw = gzip.decompress(cached['gzip_body']).decode('utf-8')
+                else:
+                    raw=sources.request(manifest[month],timeout=25)
+                    raw_id=capture.raw(SOURCE,manifest[month],None,raw)
                 release,facts=housing.parse_release(raw,manifest[month])
                 if release['month']!=month:raise ValueError('目录与公报月份不一致')
                 housing.save_release(store,release,facts,raw_id,run_id=capture.id)
@@ -89,6 +98,7 @@ def collect(store, progress=lambda msg:None, discover_pages=150, refresh=False):
                 progress('官方来源连续连接失败，本次暂停；已有月份保留，下次从缺月继续')
                 break
             time.sleep(.12)
+        complete_january_2011(store, capture)
         missing=[m for m in months() if m not in {r['month'] for r in housing.release_rows(store)}]
         status.update(status='partial' if errors or missing else 'complete',ended_at=core.now(),missing=missing,run_id=capture.id)
         with store.connect() as c:
@@ -100,6 +110,29 @@ def collect(store, progress=lambda msg:None, discover_pages=150, refresh=False):
         status.update(status='error',ended_at=core.now(),error=str(exc))
         store.put('housing_collection',status)
         raise
+
+
+def complete_january_2011(store, capture):
+    """January area breakdowns were published with February's bulletin.
+
+    Keep January's overall table, and use March's publication time for the
+    combined revision. Do not make the late supplement available in February.
+    """
+    import gzip
+    releases = {r['month']:r for r in housing.release_rows(store)}
+    jan, feb = releases.get('2011-01'), releases.get('2011-02')
+    if not jan or not feb: return
+    if json.loads(jan['body']).get('available_areas') != ['all']: return
+    with store.connect() as c:
+        original = c.execute('SELECT * FROM housing_facts WHERE month=? AND version=?',('2011-01',jan['version'])).fetchall()
+        raw = c.execute('SELECT r.id,o.gzip_body FROM raw_responses r JOIN raw_objects o USING(sha256) WHERE r.id=?',(feb['raw_id'],)).fetchone()
+    if not raw: return
+    inherited = [{k:f[k] for k in ('month','city','market','area','mom','yoy','extra','extra_label','base_year')} for f in original]
+    release, facts = housing.parse_release(gzip.decompress(raw['gzip_body']).decode(), feb['source_url'], reference_month='2011-01', inherited_facts=inherited)
+    release['source_urls'] = [jan['source_url'],feb['source_url']]
+    release['method_note'] += ' 一月总体来自一月原表，面积分类随二月公报补发；组合版本按补发日可得，襄樊规范为襄阳。'
+    release['version'] = core.digest([release,facts])
+    housing.save_release(store,release,facts,raw['id'],run_id=capture.id)
 
 LPR_HISTORY='https://www.chinamoney.com.cn/ags/ms/cm-u-bk-currency/LprHis?lang=CN'
 SZ_POLICY='https://www.sz.gov.cn/cn/xxgk/zfxxgj/tzgg/content/mpost_12759894.html'
@@ -141,3 +174,56 @@ def collect_documents(store):
     with store.connect() as c:c.execute('UPDATE ingest_runs SET ended_at=?,status=?,summary=?,heartbeat_at=? WHERE id=?',(core.now(),'partial' if errors else 'complete',json.dumps(summary,ensure_ascii=False),core.now(),capture.id))
     store.put('housing_documents_collection',dict(summary,checked_at=core.now()))
     return summary
+
+
+def discover_archive(store, progress=print, max_pages=50):
+    """NBS's own public site-search API; regular directory ends in 2021.
+
+    Save candidate URLs only. A result is not accepted as a housing fact until
+    its original official article passes the full monthly parser.
+    """
+    capture = governance.Capture(store)
+    candidates = store.get('housing_archive_candidates', {})
+    manifest = store.get('housing_manifest', {})
+    try:
+        seen = set()
+        # Exact phrases use the same advanced-search syntax as the public UI.
+        # One year normally returns twelve releases, avoiding unstable broad ranking.
+        for year in range(2011, core.dt(core.now()).year + 1):
+            for page in range(1, max_pages + 1):
+                query = f'("70个大中城市") AND ("{year}年")'
+                raw = sources.request('https://api.so-gov.cn/query/s',
+                    dict(siteCode='bm36000002', qt=query, page=page, pageSize=20, adv=1, keyPlace=1),
+                    timeout=25, form=True)
+                raw_id = capture.raw('国家统计局站内检索', 'https://api.so-gov.cn/query/s', {'year':year,'page':page}, raw)
+                result = json.loads(raw)
+                if result.get('ok') is not True:
+                    raise ValueError('官方检索未返回成功状态')
+                docs = result.get('resultDocs', [])
+                if not docs: break
+                signature = core.digest([d.get('id') for d in docs])
+                if signature in seen: raise ValueError('检索重复返回同一页，拒绝假定已遍历')
+                seen.add(signature)
+                for d in docs:
+                    body = d.get('data', {}); title = body.get('titleO', ''); url = body.get('url', '')
+                    if url.startswith('http://www.stats.gov.cn/'): url = 'https://' + url[7:]
+                    if urlparse(url).hostname != 'www.stats.gov.cn' or '解读' in title: continue
+                    match = re.search(r'(20\d{2})年(\d{1,2})月份?70个大中城市.*价格变动情况', title)
+                    if match:
+                        candidates[url] = dict(title=title, search_raw_id=raw_id)
+                        month = f'{int(match[1]):04d}-{int(match[2]):02d}'
+                        manifest.setdefault(month, url)
+                store.put('housing_manifest', manifest)
+                store.put('housing_archive_candidates', candidates)
+                progress(f'官方历史检索 {year}年/{page}页，已定位月份 {len(manifest)}')
+                capture.heartbeat()
+                if page * 20 >= result.get('totalHits', 0): break
+                time.sleep(.2)
+        summary = dict(pages=len(seen), candidates=len(candidates), located_months=len(manifest))
+        with store.connect() as c:
+            c.execute('UPDATE ingest_runs SET ended_at=?,status=?,summary=?,heartbeat_at=? WHERE id=?',
+                      (core.now(),'complete',json.dumps(summary),core.now(),capture.id))
+        return summary
+    except Exception as exc:
+        capture.fail(type(exc).__name__)
+        raise

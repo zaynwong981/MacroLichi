@@ -2,7 +2,7 @@
   <img src="web/logo.png" width="72" alt="荔观 Logo" />
   <h1>荔观 · MacroLichi</h1>
   <p>把宏观事件与关注资产连接起来的个人研究工作台</p>
-  <p>Demo v0.6.1 · 本地优先 · 证券与房产观察 · 来源可追溯</p>
+  <p>Demo v0.6.2 · 本地优先 · 证券与房产观察 · 来源可追溯</p>
 </div>
 
 面对分散的经济日历、政策公告和财经资讯，MacroLichi 从关注组合出发，整理事件、条件传导路径和后续观察点，并保存当时的依据。它帮助组织研究，不承诺预测股价或涨跌幅。
@@ -26,7 +26,7 @@
 
 保存组合按已有资料重算，不调用模型；「更新本期周报」才联网采集并调用所选模型。暂无自动日更。
 
-房产模块使用独立的「检查官方来源」入口，只采集公开住宅公报、LPR和政策，不调用模型。新安装可执行 `.venv/bin/python scripts/ingest_housing.py` 建立本地基线，或在页面点击检查；无需新增API权限。当前验收覆盖2020-01至2026-09共81个月、45,360条事实，官方原表1项缺值保留为空；中国货币网公开端点仅提供近一年历史报价。仓库只包含来源链接清单，不附数据库或个人档案。
+房产模块使用独立的「检查官方来源」入口，不调用模型。新安装可执行 `.venv/bin/python scripts/ingest_housing.py` 建立官方本地基线，`--discover-archive` 可重新检索历史链接。2026-10-28验收覆盖2011-01至2026-09共189个月、105,840条记录，169个官方原始缺值保留为空。2006–2010年另存为待官方逐项核验的社区历史档案，仅含总体环比／同比，不混入官方主表。中国货币网公开端点仅提供近一年历史报价。仓库只包含来源链接清单，不附数据库、社区CSV或个人档案。
 
 ![v0.6.0 房产观察：官方城市统计，未录入个人金额](docs/screenshots/v0.6.0-housing.png)
 
@@ -44,6 +44,14 @@ python3 -m venv .venv
 
 浏览器打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。未配置密钥也可体验标明日期的历史样例。仓库当前访问权限由维护者控制；无访问权时使用获得的项目副本。
 
+**完全离线的合成体验**（不读取任何API Key，也不发起外部请求）：安装依赖后执行以下命令，使用全新工作区。内置事件、70城三个月指数均为合成值，可体验阅读、选资产、房产和保存；不是当前研究资料。
+
+```sh
+.venv/bin/python server.py --demo --workspace ./data/offline-demo --port 8766
+```
+
+Windows可使用 `py -3 -m venv .venv`，其后将命令中的 `.venv/bin/python` 换为 `.venv\Scripts\python.exe`。已补充`tzdata`依赖；本轮验证了Mac全新环境及无系统时区库场景，Windows／Linux以远端CI实际结果为准。`--demo`拒绝复用个人主库和未标记的已有数据库，重启不会重置体验者已保存的输入。
+
 需要真实采集或模型解读时，在本机隐藏输入密钥（不用发到聊天或 Issue）：
 
 ```sh
@@ -53,9 +61,11 @@ python3 -m venv .venv
 .venv/bin/python scripts/configure_llm.py --provider ark
 ```
 
-在「系统设置」选择已配置的模型服务，默认 DeepSeek。也支持 `TUSHARE_TOKEN`、`DEEPSEEK_API_KEY`、`ARK_API_KEY` 环境变量。API 访问权和模型费用由使用者管理，见 [配置指南](docs/LLM配置指南.md)。
+在「系统设置」选择已配置的模型服务，默认火山方舟 Agent Plan，优先使用订阅额度；DeepSeek可手动切换。也支持 `TUSHARE_TOKEN`、`DEEPSEEK_API_KEY`、`ARK_API_KEY` 环境变量。订阅到期后再由维护者确认取消和切换DS，不自动变更外部订阅。API访问权和模型费用由使用者管理，见 [配置指南](docs/LLM配置指南.md)。
 
 Mac 可双击 `scripts/start.command`；端口被占用时用 `--port 8766`。数据写入项目 `data/`。测试可用 `--workspace /tmp/macrolichi-test --port 8766` 隔离数据，模型凭证仍可能来自当前环境，不构成联网沙箱。
+
+若Python连接超时且系统代理已停用，可显式设置`MACROLICHI_NO_SYSTEM_PROXY=1`再启动或采集（Mac/Linux例如`MACROLICHI_NO_SYSTEM_PROXY=1 .venv/bin/python server.py`）；这只让本进程直连，不修改系统代理、不关闭HTTPS证书校验。
 
 ## 能力与边界
 

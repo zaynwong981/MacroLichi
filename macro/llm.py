@@ -7,7 +7,7 @@ from .core import RULE_VERSION
 from .sources import request, secret, SourceError
 
 MODEL = "deepseek-flash"
-DEFAULT_PROVIDER = "deepseek"
+DEFAULT_PROVIDER = "ark"
 PRICING_CHECKED = "2026-10-19"
 PRICING_URL = "https://api-docs.deepseek.com/quick_start/pricing"
 
@@ -145,7 +145,7 @@ def validate(output, events):
     return result
 
 
-def generate_batch(events, batch_index=0, provider="deepseek"):
+def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
     config = provider_config(provider)
     key = secret(config["key"])
     if not key:
@@ -302,7 +302,7 @@ def fallback(e):
     }
 
 
-def generate(events, provider="deepseek"):
+def generate(events, provider=DEFAULT_PROVIDER):
     config = provider_config(provider)
     key = secret(config["key"])
     if not key:

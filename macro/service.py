@@ -44,6 +44,7 @@ class Service:
             },
             "job": dict(self.job),
             "version": core.VERSION,
+            "demo_mode": self.store.get('demo_mode'),
             "settings": self.store.get(
                 "settings", {"calendar_view": "week", "glossary": True, "llm_provider": llm.DEFAULT_PROVIDER}
             ),
@@ -75,7 +76,7 @@ class Service:
         return self.store.get(key, default)
 
     def llm_provider(self):
-        """模型服务来自系统设置；未配置或未知值使用 DeepSeek。"""
+        """尊重已保存选择；未配置或未知值优先使用方舟订阅额度。"""
         provider = (self.store.get("settings") or {}).get("llm_provider") or llm.DEFAULT_PROVIDER
         return provider if provider in llm.PROVIDERS else llm.DEFAULT_PROVIDER
 

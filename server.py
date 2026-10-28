@@ -4,12 +4,13 @@ import argparse
 import csv
 import io
 import json
+import os
 import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from macro.service import Service, markdown
-from macro import catalog, housing
+from macro import catalog, housing, housing_archive
 
 ROOT = Path(__file__).resolve().parent
 STATIC = {
@@ -97,6 +98,11 @@ def handler_for(service, port):
                     return self.send(200,service.housing_overview(q.get('city',['深圳'])[0],q.get('market',['second'])[0],q.get('area',['all'])[0]))
                 except (ValueError,TypeError):
                     return self.send(400,{'error':'城市或住宅类型、面积档无效'})
+            if url.path == '/api/housing/archive':
+                try:
+                    return self.send(200,housing_archive.overview(service.store,q.get('city',['深圳'])[0],q.get('market',['second'])[0]))
+                except (ValueError,TypeError):
+                    return self.send(400,{'error':'城市或住宅类型无效'})
             if url.path == "/api/state":
                 return self.send(200, dict(service.state(), csrf=token))
             if url.path == "/api/calendar":
@@ -215,7 +221,17 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--workspace", type=Path, default=ROOT,
                     help="Isolated runtime root; its data/ directory holds the database")
+    ap.add_argument("--demo", action="store_true", help="Offline synthetic demo; requires a separate --workspace")
     args = ap.parse_args()
+    if args.demo:
+        if args.workspace.resolve() == ROOT:
+            ap.error('--demo 必须指定独立 --workspace，不能使用个人主库')
+        os.environ['MACROLICHI_OFFLINE_DEMO'] = '1'
+        from macro.demo import prepare
+        try:
+            prepare(args.workspace)
+        except ValueError as exc:
+            ap.error(str(exc))
     service = Service(args.workspace.resolve())
     server = ThreadingHTTPServer(
         ("127.0.0.1", args.port), handler_for(service, args.port)

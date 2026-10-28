@@ -51,7 +51,7 @@ class RevisionTests(unittest.TestCase):
         self.s.save_settings({"calendar_view": "month", "glossary": False})
         self.assertEqual(
             Service(self.tmp.name).state()["settings"],
-            {"calendar_view": "month", "glossary": False, "llm_provider": "deepseek"},
+            {"calendar_view": "month", "glossary": False, "llm_provider": "ark"},
         )
         for settings in [
             {"calendar_view": "year", "glossary": True},

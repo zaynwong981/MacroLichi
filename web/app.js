@@ -272,8 +272,8 @@ function readDraft() {
   if(draft.selection_mode==='custom') draft.selected_ids=selected;
 }
 function settingsView() {
-  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "deepseek" };
-  const provider = settings.llm_provider || "deepseek";
+  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "ark" };
+  const provider = settings.llm_provider || "ark";
   return (
     head(
       "系统设置",
@@ -321,6 +321,13 @@ function render() {
     settings: settingsView,
     history: historyView,
   }[view]();
+  if (state.demo_mode) {
+    const banner = document.createElement('p');
+    banner.className = 'notice';
+    banner.setAttribute('role', 'status');
+    banner.textContent = '离线合成体验 · 固定样例日期 2026年9月 · 不连接模型或数据源 · 不是真实行情，请使用虚构金额。';
+    $('#main').prepend(banner);
+  }
   present($("#main"));
   UI.enhanceSelects($("#main"));
   if (view === "catalog") Catalog.mount($("#main"));
