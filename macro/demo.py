@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import sqlite3
 from . import core, housing, portfolio
-from .store import Store
+from .store import ClosingConnection, Store
 
 MARKER = 'synthetic-offline-v1'
 CUTOFF = '2026-09-09T12:01:00+08:00'
@@ -13,7 +13,7 @@ def prepare(root):
     root = Path(root).resolve()
     path = root / 'data' / 'macro.sqlite3'
     if path.exists():
-        with sqlite3.connect(f'file:{path}?mode=ro', uri=True) as c:
+        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, factory=ClosingConnection) as c:
             try:
                 row = c.execute("SELECT value FROM kv WHERE key='demo_mode'").fetchone()
             except sqlite3.DatabaseError:

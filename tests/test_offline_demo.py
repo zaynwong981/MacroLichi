@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,39 @@ from macro.store import Store
 
 
 class OfflineDemoTests(unittest.TestCase):
+    def test_existing_workspace_check_closes_read_handle_on_every_exit(self):
+        real_connect = sqlite3.connect
+        for state in ('marked', 'unmarked', 'missing-table'):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as root:
+                store = Store(Path(root) / 'demo #1')
+                if state == 'marked':
+                    store.put('demo_mode', demo.MARKER)
+                elif state == 'missing-table':
+                    with store.connect() as connection:
+                        connection.execute('DROP TABLE kv')
+                before = store.path.read_bytes()
+                readers = []
+
+                def capture(*args, **kwargs):
+                    connection = real_connect(*args, **kwargs)
+                    readers.append(connection)
+                    return connection
+
+                try:
+                    with patch('macro.demo.sqlite3.connect', side_effect=capture):
+                        if state == 'marked':
+                            demo.prepare(store.path.parent.parent)
+                        else:
+                            with self.assertRaisesRegex(ValueError, '空工作区'):
+                                demo.prepare(store.path.parent.parent)
+                    self.assertEqual(len(readers), 1)
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        readers[0].execute('SELECT 1')
+                    self.assertEqual(store.path.read_bytes(), before)
+                finally:
+                    for connection in readers:
+                        connection.close()
+
     def test_fresh_demo_is_nonempty_and_preserves_user_changes_on_restart(self):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {'MACROLICHI_OFFLINE_DEMO':'1'}):
             demo.prepare(root)
