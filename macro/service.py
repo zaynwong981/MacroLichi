@@ -13,6 +13,10 @@ from .store import Store
 class Service:
     def __init__(self, root):
         self.store = Store(root)
+        # Migrate only current preferences; historical reports retain their provenance.
+        settings = self.settings()
+        if self.store.get("settings") != settings:
+            self.store.put("settings", settings)
         self.lock = threading.Lock()
         self.job = {"status": "idle", "message": ""}
         if self.store.get("profile") is None:
@@ -39,15 +43,12 @@ class Service:
             "fx": self.store.get("fx"),
             "credentials": {
                 "deepseek": bool(sources.secret("DEEPSEEK_API_KEY")),
-                "ark": bool(sources.secret("ARK_API_KEY")),
                 "tushare": bool(sources.secret("TUSHARE_TOKEN")),
             },
             "job": dict(self.job),
             "version": core.VERSION,
             "demo_mode": self.store.get('demo_mode'),
-            "settings": self.store.get(
-                "settings", {"calendar_view": "week", "glossary": True, "llm_provider": llm.DEFAULT_PROVIDER}
-            ),
+            "settings": self.settings(),
             "event_version_count": self.store.event_count(),
         }
 
@@ -75,10 +76,18 @@ class Service:
             return max(history, key=lambda x: core.dt(x["at"]))["value"]
         return self.store.get(key, default)
 
+    def settings(self):
+        """Normalize legacy model selections without changing reading preferences."""
+        return {
+            "calendar_view": "week",
+            "glossary": True,
+            **(self.store.get("settings") or {}),
+            "llm_provider": llm.DEFAULT_PROVIDER,
+        }
+
     def llm_provider(self):
-        """尊重已保存选择；未配置或未知值优先使用方舟订阅额度。"""
-        provider = (self.store.get("settings") or {}).get("llm_provider") or llm.DEFAULT_PROVIDER
-        return provider if provider in llm.PROVIDERS else llm.DEFAULT_PROVIDER
+        """当前唯一模型服务为 DeepSeek。"""
+        return llm.DEFAULT_PROVIDER
 
     def build(self, cutoff, use_llm=True, replay=False, profile=None, persist=True, housing_profile=None):
         cutoff = core.dt(cutoff)
@@ -463,14 +472,14 @@ class Service:
             "llm_provider",
         }:
             raise ValueError("设置无效，请选择日、周或月视图")
-        # 兼容旧客户端：未携带 llm_provider 时保留已保存的模型服务选择。
-        merged = dict(self.store.get("settings") or {})
+        # 兼容只提交阅读偏好的旧客户端，旧模型选择统一迁移。
+        merged = self.settings()
         merged.update(body)
-        merged.setdefault("llm_provider", llm.DEFAULT_PROVIDER)
+        if merged.get("llm_provider") != llm.DEFAULT_PROVIDER:
+            raise ValueError("当前仅支持 DeepSeek 模型服务")
         if (
             merged.get("calendar_view") not in ["day", "week", "month"]
             or type(merged.get("glossary")) is not bool
-            or merged.get("llm_provider", llm.DEFAULT_PROVIDER) not in ["deepseek", "ark"]
         ):
             raise ValueError("设置无效，请选择日、周或月视图")
         self.store.put("settings", merged)

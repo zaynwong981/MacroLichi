@@ -191,7 +191,7 @@ function reportView() {
         `<article class="priority"><div>${pill(UI.country(e.country), "gray")} ${pill(e.display_phase || e.phase)}</div><h3>${esc(e.title)}</h3><p>${esc(e.card_summary || shortSummary(e.analysis.summary))}</p><p class="small muted">关联主题（标签匹配）：${esc([...new Set((e.matches || []).flatMap(a => a.factors || []))].join('、') || '暂无明确主题')}</p><div class="card-bottom">${tags([...new Set(e.matches.map((a) => a.name))])}<button class="textbutton" data-event="${esc(e.id)}">传导路径与证据 →</button></div></article>`,
     )
     .join("") || '<div class="panel"><p class="empty-text">该报告窗口暂无与组合匹配的已保存事件。可切换日期浏览已有资料，或更新本期周报。</p></div>'}</div>
-  <section id="report-assets" aria-labelledby="report-assets-title"><div class="sectionhead"><h2 id="report-assets-title">本期关注资产</h2><span class="small muted">证券与房产 · 保存时的关注快照</span></div><div class="columns"><section><div class="sectionhead"><h2>本期关注资产组合</h2><button class="textbutton" data-view="assets">编辑关注资产 →</button></div><div class="panel">${r.profile.assets.map((a) => `<div class="assetmini"><div>${esc(a.name)}<small>${esc(a.id)} · ${esc(a.currency)}</small></div><span class="small muted">${esc({ A: "A 股", HK: "港股", US: "美股" }[a.market])}</span></div>`).join("")}</div>${Housing.reportPanel(r.housing)}<div class="feedback"><span>这份周报对你有帮助吗？</span><button data-rating="useful">有用</button><button data-rating="irrelevant">关联偏弱</button><button data-rating="wrong">有事实错误</button></div></section><aside><div class="sectionhead"><h2>汇率背景</h2>${pill("延迟数据", "gray")}</div>${fxPanel(r.fx)}</aside></div></section>
+  <section id="report-assets" aria-labelledby="report-assets-title"><div class="sectionhead"><h2 id="report-assets-title">本期关注资产</h2><span class="small muted">证券与房产 · 保存时的关注快照</span></div><div class="columns"><section><div class="sectionhead"><h2>本期关注资产组合</h2><button class="textbutton" data-view="assets">编辑关注资产 →</button></div><div class="panel asset-summary">${r.profile.assets.map((a) => `<div class="assetmini"><div>${esc(a.name)}<small>${esc(a.id)} · ${esc(a.currency)}</small></div><span class="small muted">${esc({ A: "A 股", HK: "港股", US: "美股" }[a.market])}</span></div>`).join("")}</div>${Housing.reportPanel(r.housing)}<div class="feedback"><span>这份周报对你有帮助吗？</span><button data-rating="useful">有用</button><button data-rating="irrelevant">关联偏弱</button><button data-rating="wrong">有事实错误</button></div></section><aside><div class="sectionhead"><h2>汇率背景</h2>${pill("延迟数据", "gray")}</div>${fxPanel(r.fx)}</aside></div></section>
   <section class="banner boundary"><h2>数据边界</h2><ul>${r.warnings.map((w) => `<li>${esc(w.replace("当前为示例关注组合；宏观暴露标签需你确认。", "当前为示例关注组合；资产关联为初步研究假设。"))}</li>`).join("")}</ul><p>日历读取本地已保存资料，覆盖范围有限；资产关联属于研究假设，不代表经核实的公司业务暴露。</p></section>`
   );
 }
@@ -272,8 +272,7 @@ function readDraft() {
   if(draft.selection_mode==='custom') draft.selected_ids=selected;
 }
 function settingsView() {
-  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "ark" };
-  const provider = settings.llm_provider || "ark";
+  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "deepseek" };
   return (
     head(
       "系统设置",
@@ -291,7 +290,7 @@ function settingsView() {
       )
       .join(
         "",
-      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><label>解读模型服务<select id="setting-provider"><option value="deepseek" ${provider === "deepseek" ? "selected" : ""}>DeepSeek（deepseek-flash）</option><option value="ark" ${provider === "ark" ? "selected" : ""}>火山方舟 Agent Plan（ark-code-latest）</option></select></label><div class="setting-gap" role="presentation"></div><dl><dt>DeepSeek</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>火山引擎 Agent Plan</dt><dd>${state.credentials.ark ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">模型服务在下次生成解读时生效。配置状态不代表当前网络连通。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向所选模型服务（DeepSeek 或火山引擎）发送证券代码、名称、关联主题和事件摘要，不发送权重或持仓金额。</p><p class="small muted">日历切换与阅读设置不会触发模型调用。每日自动更新暂未开放。</p></section></div>`
+      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><dl><dt>解读模型</dt><dd>DeepSeek（deepseek-flash）</dd><dt>密钥状态</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">当前仅使用 DeepSeek 生成解读。配置状态不代表接口可用或余额充足。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向 DeepSeek 发送证券代码、名称、关联主题和事件摘要，不发送权重或持仓金额。</p><p class="small muted">日历切换与阅读设置不会触发模型调用。每日自动更新暂未开放。</p></section></div>`
   );
 }
 function historyView() {
@@ -311,7 +310,12 @@ function render() {
   }
   document
     .querySelectorAll(".nav")
-    .forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+    .forEach((b) => {
+      const current = b.dataset.view === view;
+      b.classList.toggle("active", current);
+      if (current) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
   $("#breadcrumb").textContent = names[view];
   $("#main").innerHTML = {
     housing: Housing.view,
@@ -507,7 +511,7 @@ document.addEventListener("click", async (ev) => {
         await api("settings", {
           calendar_view: $("#setting-calendar").value,
           glossary: $("#setting-glossary").checked,
-          llm_provider: $("#setting-provider")?.value || "deepseek",
+          llm_provider: "deepseek",
         });
         await refresh(false);
         calendarMode = state.settings.calendar_view;

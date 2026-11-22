@@ -123,6 +123,10 @@ const UI = (() => {
     button.insertAdjacentHTML("afterbegin", icon(button.dataset.view));
     button.title = button.getAttribute("aria-label");
   });
+  document.querySelector('.skip-link').addEventListener('click', (event) => {
+    event.preventDefault();
+    document.querySelector('#main').focus();
+  });
   const bottom = document.querySelector(".sidebar-bottom");
   bottom.innerHTML = '<span>个人研究空间</span><button type="button" id="sidebar-toggle"></button>';
   const toggle = document.querySelector("#sidebar-toggle");

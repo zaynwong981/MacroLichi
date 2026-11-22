@@ -38,7 +38,7 @@ class PortfolioRevision(unittest.TestCase):
         saved=self.s.save_profile(p)
         self.assertEqual(saved['assets'][0]['holding'],12345.67)
         self.assertEqual(saved['assets'][0]['weight'],15.5)
-        self.assertEqual(self.s.llm_provider(),'ark')
+        self.assertEqual(self.s.llm_provider(),'deepseek')
 
     def test_failed_refresh_preserves_profile_report_and_releases_lock(self):
         before = self.s.store.get('profile')
@@ -79,13 +79,13 @@ class PortfolioRevision(unittest.TestCase):
             payloads.append(payload)
             events=json.loads(payload['messages'][1]['content'])['events']
             result={'analyses':[llm.fallback(x) for x in events]}
-            return json.dumps({'model':'ark-code-latest','usage':{},'choices':[{'finish_reason':'stop','message':{'content':json.dumps(result,ensure_ascii=False)}}]})
+            return json.dumps({'model':'deepseek-flash','usage':{},'choices':[{'finish_reason':'stop','message':{'content':json.dumps(result,ensure_ascii=False)}}]})
         # Do not write mock model responses into the active project's diagnostic directory.
         with patch.object(llm,'secret',return_value='test'),patch.object(llm,'request',side_effect=request),patch('pathlib.Path.write_text'):
-            llm.generate_batch([e],0,'ark')
+            llm.generate_batch([e],0,'deepseek')
         sent=json.dumps(payloads,ensure_ascii=False)
         for private in ['holding','weight','7654321']: self.assertNotIn(private,sent)
-        self.assertIn('/api/plan/v3/',llm.PROVIDERS['ark']['url'])
+        self.assertEqual(llm.PROVIDERS['deepseek']['url'],'https://api.deepseek.com/chat/completions')
 
     def test_corpus_gap_window_is_bounded(self):
         calls=[]

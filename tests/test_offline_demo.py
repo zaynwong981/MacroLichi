@@ -71,8 +71,8 @@ class OfflineDemoTests(unittest.TestCase):
             self.assertEqual(Path(store.path).read_bytes(), before)
 
     def test_demo_blocks_real_environment_keys_and_every_remote_request(self):
-        with patch.dict(os.environ, {'MACROLICHI_OFFLINE_DEMO':'1','ARK_API_KEY':'synthetic-env-key'}), patch('macro.sources.urllib.request.build_opener') as network, patch('pathlib.Path.read_text', side_effect=AssertionError('read private env')):
-            self.assertEqual(sources.secret('ARK_API_KEY'), '')
+        with patch.dict(os.environ, {'MACROLICHI_OFFLINE_DEMO':'1','DEEPSEEK_API_KEY':'synthetic-env-key'}), patch('macro.sources.urllib.request.build_opener') as network, patch('pathlib.Path.read_text', side_effect=AssertionError('read private env')):
+            self.assertEqual(sources.secret('DEEPSEEK_API_KEY'), '')
             self.assertEqual(sources.secret('TUSHARE_TOKEN'), '')
             with self.assertRaisesRegex(sources.SourceError, '合成体验'):
                 sources.request('https://www.stats.gov.cn/')

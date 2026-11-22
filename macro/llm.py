@@ -7,12 +7,11 @@ from .core import RULE_VERSION
 from .sources import request, secret, SourceError
 
 MODEL = "deepseek-flash"
-DEFAULT_PROVIDER = "ark"
+DEFAULT_PROVIDER = "deepseek"
 PRICING_CHECKED = "2026-10-19"
 PRICING_URL = "https://api-docs.deepseek.com/quick_start/pricing"
 
-# v0.3.2 需求04：模型服务可切换。火山引擎必须走 Agent Plan 订阅端点
-# （/api/plan/v3），标准按量计费端点 /api/v3 会产生额外费用，禁止配置。
+# DeepSeek 是当前唯一模型服务；保留服务标识用于报告溯源。
 PROVIDERS = {
     "deepseek": {
         "label": "DeepSeek",
@@ -23,16 +22,6 @@ PROVIDERS = {
         "setup_hint": "可运行 scripts/configure_llm.py --provider deepseek",
         "pricing_note": "高峰价且输入全为缓存未命中的费用上限估算；实际账单可能更低，报价可能变化",
         "json_mode": True,
-    },
-    "ark": {
-        "label": "火山方舟 Agent Plan",
-        "url": "https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions",
-        "model": "ark-code-latest",
-        "key": "ARK_API_KEY",
-        "payload_extra": {"reasoning_effort": "low"},
-        "setup_hint": "可运行 scripts/configure_llm.py --provider ark",
-        "pricing_note": "Agent Plan 订阅额度内调用，无按 token 费用估算；模型由订阅工作台切换",
-        "json_mode": False,
     },
 }
 
@@ -205,7 +194,7 @@ def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
         payload = {
             "model": config["model"],
             "messages": messages,
-            "max_tokens": 8000 if provider == "ark" else 4000,
+            "max_tokens": 4000,
             "temperature": 0.1,
             **config["payload_extra"],
         }
@@ -216,7 +205,7 @@ def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
                 config["url"],
                 payload,
                 headers={"Authorization": "Bearer " + key},
-                timeout=180 if provider == "ark" else 55,
+                timeout=55,
             )
         )
         from pathlib import Path
@@ -251,9 +240,9 @@ def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
                 "duration_seconds": round(time.monotonic() - start, 2),
                 "attempts": attempt + 1,
                 "cost_estimate": cost_bound(usage, raw.get("model")),
-                "cost_currency": "USD" if provider == "deepseek" else None,
-                "pricing_source": PRICING_URL if provider == "deepseek" else None,
-                "pricing_checked": PRICING_CHECKED if provider == "deepseek" else None,
+                "cost_currency": "USD",
+                "pricing_source": PRICING_URL,
+                "pricing_checked": PRICING_CHECKED,
                 "cost_note": config["pricing_note"],
                 "rule_version": RULE_VERSION,
             }
@@ -275,8 +264,8 @@ def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
         "duration_seconds": round(time.monotonic() - start, 2),
         "attempts": 2,
         "cost_estimate": cost_bound(usage, raw.get("model")),
-        "cost_currency": "USD" if provider == "deepseek" else None,
-        "pricing_source": PRICING_URL if provider == "deepseek" else None,
+        "cost_currency": "USD",
+        "pricing_source": PRICING_URL,
         "cost_note": config["pricing_note"],
     }
     raise exc
@@ -345,9 +334,9 @@ def generate(events, provider=DEFAULT_PROVIDER):
         "attempts": sum(r.get("attempts", 0) for r in runs),
         "duration_seconds": round(time.monotonic() - start, 2),
         "cost_estimate": cost_bound(usage, model) if len(runs) == len(groups) else None,
-        "cost_currency": "USD" if provider == "deepseek" else None,
-        "pricing_source": PRICING_URL if provider == "deepseek" else None,
-        "pricing_checked": PRICING_CHECKED if provider == "deepseek" else None,
+        "cost_currency": "USD",
+        "pricing_source": PRICING_URL,
+        "pricing_checked": PRICING_CHECKED,
         "cost_note": config["pricing_note"],
         "rule_version": RULE_VERSION,
         "warnings": warnings,

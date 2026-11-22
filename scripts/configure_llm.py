@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 
-PROVIDERS = {"deepseek": "DEEPSEEK_API_KEY", "ark": "ARK_API_KEY"}
+PROVIDERS = {"deepseek": "DEEPSEEK_API_KEY"}
 DESTINATION = Path(__file__).resolve().parents[1] / ".env.local"
 
 
@@ -62,7 +62,7 @@ def main():
         description="隐藏输入并保存项目模型密钥，不调用接口。"
     )
     parser.add_argument(
-        "--provider", choices=list(PROVIDERS), help="配置 DeepSeek 或火山引擎密钥。"
+        "--provider", choices=list(PROVIDERS), default="deepseek", help="配置 DeepSeek 密钥（唯一模型服务）。"
     )
     parser.add_argument(
         "--check", action="store_true", help="仅显示本地是否已配置，不显示密钥。"

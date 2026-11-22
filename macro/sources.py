@@ -30,8 +30,6 @@ ALLOWED = {
     "www.chinamoney.com.cn",
     "api.tushare.pro",
     "api.deepseek.com",
-    # v0.3.2：火山方舟 Agent Plan 订阅端点（llm.py 只允许 /api/plan/ 路径）。
-    "ark.cn-beijing.volces.com",
     "query1.finance.yahoo.com",
 }
 FED = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"

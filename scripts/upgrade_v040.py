@@ -42,7 +42,7 @@ def main():
         service.store.put('profile',p)
         service.store.put('profile:'+core.digest(p),p)
         settings=service.store.get('settings') or {'calendar_view':'week','glossary':True}
-        service.save_settings({**settings,'llm_provider':'ark'})
+        service.save_settings({**settings,'llm_provider':'deepseek'})
         service.store.put('migration:v0.4.0',{'at':core.now(),'assets':[a['id'] for a in p['assets']]})
     summary={'version':core.VERSION,'at':core.now(),'assets':len(service.store.get('profile')['assets']),'provider':service.llm_provider(),'backup':backup.name}
     if args.collect:

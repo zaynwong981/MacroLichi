@@ -22,6 +22,7 @@ STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/display.js": ("display.js", "text/javascript; charset=utf-8"),
     "/logo.png": ("logo.png", "image/png"),
+    "/logo-ui.png": ("logo-ui.png", "image/png"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 
