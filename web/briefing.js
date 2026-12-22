@@ -50,7 +50,7 @@ const Briefing = (() => {
     return `<ol class="brief-sources">${[...items].sort((a,b)=>b.published.localeCompare(a.published)).map(row=>{
       const origin = row.source ? `<button type="button" class="textbutton" data-local="${esc(row.article)}" data-channel="${esc(row.source)}" aria-expanded="false">本机正文</button><div class="local-excerpt" hidden></div>`
         : /^https:\/\//.test(row.url) && !row.url.startsWith("https://example.") ? link(row.url,"发布页") : "";
-      return `<li tabindex="-1" data-brief-ref="${esc(row.id)}"><div class="brief-byline"><b>${esc(row.id)}</b> ${esc(date(row.published).slice(0,16).replace("-", " "))} · ${esc(row.publisher)} · ${esc(row.kind)}
+      return `<li tabindex="-1" data-brief-ref="${esc(row.id)}"><div class="brief-byline"><b>${esc(row.id)}</b> ${esc(row.published.length===10?row.published+" 播出":date(row.published).slice(0,16).replace("-", " "))} · ${esc(row.publisher)} · ${esc(row.kind)}
         ${citations?.includes(row.id) ? "<strong>已引用</strong>" : ""}</div>
         <div class="brief-source-title">${esc(row.title)}</div>
         ${row.layout?.parts?.length ? `<details class="brief-original"><summary>查看材料表格</summary>${Article.render(row.layout,row.excerpt)}</details>` :
@@ -62,6 +62,7 @@ const Briefing = (() => {
     return `<div class="brief-evidence">${priceTable(b.prices)}
       <h3>材料与覆盖范围</h3><p class="small muted">按北京时间筛选已发布的公告和新闻，资料已知时间以本次报告为限。
       ${s.channels ? `本机有 ${s.channels} 路新闻与政策索引，每路每${b.period==="year"?"月":b.period==="month"?"七天":"日"}分四段抽取，每段最多 ${s.limit/4} 条近期标题。` : "本期使用本机事件资料。"}
+      ${s.broadcast ? "另按播出日检索联播整理稿，未分条的合辑只供查阅。" : ""}
       去重后按时段、主题和来源选取样本。标题只作为线索，资料可能不完整。${s.partial.length ? "未能读取 " + esc(s.partial.join("、")) : ""}</p>
       ${rows(b.rows, citations)}</div>`;
   }
@@ -92,7 +93,7 @@ const Briefing = (() => {
     return `<div class="brief-overview">
         <div class="brief-notes"><h2>${esc(title)}</h2>
         ${lead ? `<p class="small muted">${esc(lead)}</p>` : ""}
-        ${news.map(row=>`<p class="brief-headline"><time>${esc(date(row.published).slice(b.period==="day"?11:5,b.period==="day"?16:10))}</time><span title="${esc(row.title)}">${esc(row.title)}</span></p>`).join("")}
+        ${news.map(row=>`<p class="brief-headline"><time>${esc(row.published.length===10?(b.period==="day"?"当日":row.published.slice(5)):date(row.published).slice(b.period==="day"?11:5,b.period==="day"?16:10))}</time><span title="${esc(row.title)}">${esc(row.title)}</span></p>`).join("")}
         <button class="textbutton" type="button" data-brief-source>查看依据 · ${esc(boundary(b,b.period!=="day"))} ${UI.icon("right")}</button></div>
         <div class="brief-investor">
           <div class="brief-choice">${Investment.portrait(selection.id)}<div>

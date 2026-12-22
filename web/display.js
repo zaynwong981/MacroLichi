@@ -69,7 +69,7 @@ const Display = (() => {
     return Array.from({ length: count }, (_, i) => shiftDay(start, i));
   }
   function eventDay(e) {
-    return e.calendar_date || dayKey(e.released_at || e.scheduled_at || e.date);
+    return e.calendar_date || dayKey(e.released_at || e.accepted_at || e.scheduled_at || e.date);
   }
   const onDay = (e, key) => {
     const last = eventDay(e),

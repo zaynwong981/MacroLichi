@@ -15,6 +15,7 @@ const $ = (s) => document.querySelector(s),
 const names = {
   housing: "房产观察",
   catalog: "数据启动台",
+  sources: "数据来源",
   report: "研究工作台",
   assets: "我的资产",
   settings: "设置与数据",
@@ -33,16 +34,16 @@ const checkedAssets = new WeakMap();
 let expandedCalendar = null;
 let homeSection = "feed";
 function sectionNav() {
-  const area = {housing:"assets",catalog:"settings"}[view] || view;
+  const area = {housing:"assets",catalog:"settings",sources:"settings"}[view] || view;
   const tabs = {assets:[["assets","证券与现金"],["housing","房产观察"]],
-    settings:[["settings","系统设置"],["catalog","数据启动台"]]}[area];
+    settings:[["settings","系统设置"],["sources","数据来源"],["catalog","数据启动台"]]}[area];
   if (!tabs) return "";
   return `<nav class="section-nav" aria-label="${names[area]}分区">${tabs.map(([id,name])=>
     `<button data-view="${id}" ${view===id?'aria-current="page"':""}>${name}</button>`).join("")}</nav>`;
 }
 function homeNav() {
   return `<div class="section-nav home-nav" role="group" aria-label="工作台资料">
-    ${[["feed","相关资讯"],["calendar","事件日历"],["portfolio","资产与汇率"]].map(([id,name])=>
+    ${[["feed","相关资讯"],...(!state.demo_mode && !historyPinned && report.id === state.report.id ? [["official","来源动态"]] : []),["calendar","事件日历"],["portfolio","资产与汇率"]].map(([id,name])=>
       `<button data-section="${id}" aria-pressed="${homeSection===id}">${name}</button>`).join("")}
     <a class="algorithm-link" href="/guide.html#ranking" target="_blank" rel="noopener">排序规则 ${UI.icon("right")}</a></div>`;
 }
@@ -205,7 +206,7 @@ function calendarView() {
 }
 function eventRows(events) {
   return events.map((e) => {
-    const time = e.released_at || e.scheduled_at;
+    const time = e.released_at || e.accepted_at || e.scheduled_at;
     const day = (Display.eventDay(e) || "待定").replaceAll("-", "/");
     const period = e.start_date && !time && e.start_date!==e.date
       ? e.start_date.slice(5).replace('-', '/') + " – " + day.slice(5) : day;
@@ -248,12 +249,13 @@ function readingLabel(r) {
 }
 function recommendationFeed(events) {
   const rows = events.slice(0, showAllPriorities ? 10 : 5);
-  const latest = report.reading?.latest;
-  const freshness = latest ? `本期检索的资讯最新发布时间为 ${latest.slice(5,16).replace('-', '/')}` : '';
+  const latest = events.map(e=>e.released_at || e.accepted_at).filter(t=>t && Date.parse(t)<=Date.parse(report.cutoff))
+    .sort((a,b)=>Date.parse(b)-Date.parse(a))[0];
+  const freshness = latest ? `入选事件的最近发布或受理时间为 ${date(latest)}` : '';
   const history = historyPinned || report.id !== state.report.id;
   return `<section class="recommendations" aria-labelledby="feed-title"><div class="sectionhead">
     <div class="feed-heading"><h2 id="feed-title" class="feed-label">与你相关的事件</h2>
-      <span class="small muted" title="${esc(freshness)}">${esc(readingLabel(report))} · ${history ? '历史快照' : '按相关性排序'}${latest ? ' · 资讯截至 ' + esc(latest.slice(5,16).replace('-', '/')) : ''}</span>
+      <span class="small muted" title="${esc(freshness)}">${esc(readingLabel(report))} · ${history ? '历史快照' : '按相关性排序'}${latest ? ' · 入选最新 ' + esc(conciseTime(latest)) : ''}</span>
     </div><button class="textbutton" data-view="assets">调整关注 ${UI.icon('right')}</button></div>
     <div class="panel feed-list">${rows.map((e, i) => {
       const r = e.ranking || {};
@@ -261,13 +263,13 @@ function recommendationFeed(events) {
       const fact = e.actual != null ? [e.metric_name || e.reference, e.actual, e.unit].filter(x=>x!=null).join(' ')
         : e.id.startsWith('pboc-omo-') && e.calendar_summary !== e.title ? e.calendar_summary : '';
       const status = e.status === 'conflict' ? '来源冲突' : e.lpr_check ? '两档报价与官网一致'
-        : e.kind === 'news' ? r.story || '媒体报道' : e.display_phase || e.phase;
+        : e.broadcast ? "联播整理稿" : e.kind === 'news' ? r.story || '媒体报道' : e.display_phase || e.phase;
       const also = e.also_reported_by || [];
       const label = r.why || (e.matches || []).map(a => a.name).join('、') || '市场概览';
       return `<article class="feed-row"><span class="feed-index" aria-label="第 ${i+1} 条">${String(i+1).padStart(2,'0')}</span>
         <div class="feed-content">
           <div class="feed-meta"><span class="feed-why">${esc(label)}</span><span class="divider-dot" aria-hidden="true">·</span>
-          <span>${esc(status)}</span><span class="byline">${esc(e.source_name)}${also.length ? `<span title="${esc(also.join('、'))}"> 等 ${also.length+1} 家</span>` : ''} · ${esc(conciseTime(e.released_at || e.scheduled_at || e.date))}</span></div>
+          <span>${esc(status)}</span><span class="byline">${esc(e.source_name)}${also.length ? `<span title="${esc(also.join('、'))}"> 等 ${also.length+1} 家</span>` : ''} · ${esc(e.broadcast ? e.date.slice(5).replace("-","/")+" 播出" : conciseTime(e.released_at || e.accepted_at || e.scheduled_at || e.date))}</span></div>
           <h3><button class="feed-title" data-event="${esc(e.id)}">${esc(e.title)}${fact ? `<span> · ${esc(shortSummary(fact))}</span>` : ''}</button></h3>
           <p>${esc(summary)}</p>
         </div><button class="feed-open textbutton" data-event="${esc(e.id)}" aria-label="查看第 ${i+1} 条详情">${Investment.available(e, report, state, historyPinned) ? '投资赋能' : '详情'} ${UI.icon("right")}</button>
@@ -282,6 +284,7 @@ function reportView() {
   if (calendarReportId !== r.id) resetCalendar();
   const events = r.events.filter((e) => !e.display_excluded);
   const pinned = historyPinned || r.id !== state.report.id;
+  if (homeSection==="official" && (pinned || state.demo_mode)) homeSection="feed";
   return (
     head(
       pinned ? "历史快照" : "研究工作台",
@@ -296,6 +299,7 @@ function reportView() {
       : '<section id="briefing" data-raw class="panel" aria-label="跨事件研究"></section>') +
     homeNav() +
     `<div data-section-panel="feed" ${homeSection==="feed"?"":"hidden"}>${recommendationFeed(events)}</div>
+    ${!pinned && !state.demo_mode ? `<div data-section-panel="official" ${homeSection==="official"?"":"hidden"}>${Official.view()}</div>` : ""}
     <div data-section-panel="calendar" ${homeSection==="calendar"?"":"hidden"}>${calendarView()}${diary()}</div>
     <div data-section-panel="portfolio" ${homeSection==="portfolio"?"":"hidden"}><section id="report-assets" aria-labelledby="report-assets-title"><div class="sectionhead"><h2 id="report-assets-title">本期关注资产</h2><span class="small muted">证券与房产 · 保存时的关注快照</span></div><div class="columns"><section><div class="sectionhead"><h2>本期关注资产组合</h2><button class="textbutton" data-view="assets">编辑关注资产 →</button></div><div class="panel asset-summary">${r.profile.assets.map((a) => `<div class="assetmini"><div>${esc(a.name)}<small>${esc(a.id)} · ${esc(a.currency)}</small></div><span class="small muted">${esc({ A: "A 股", HK: "港股", US: "美股" }[a.market])}</span></div>`).join("") || `<p class="small muted empty-assets">${r.profile.selection_mode==='cash'?'当前关注续存利息、购买力和换汇成本。':'当前浏览市场概览，可随时添加关注证券。'}</p>`}</div>${Housing.reportPanel(r.housing)}<div class="feedback"><span>这份周报对你有帮助吗？</span><button data-rating="useful">有用</button><button data-rating="irrelevant">关联偏弱</button><button data-rating="wrong">有事实错误</button></div></section><aside><div class="sectionhead"><h2>汇率背景</h2>${pill("延迟数据", "gray")}</div>${fxPanel(r.fx)}</aside></div></section>
   </div><details class="boundary"><summary>数据范围与缺口</summary><ul>${r.warnings.map((w) => `<li>${esc(w.replace("当前为示例关注组合；宏观暴露标签需你确认。", "当前为示例关注组合；资产关联为初步研究假设。"))}</li>`).join("")}</ul></details>`
@@ -441,7 +445,7 @@ function settingsView() {
       )
       .join(
         "",
-      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><label>解读模型<select id="setting-provider">${[['openai','OpenAI · '+state.models.openai],['deepseek','DeepSeek · '+state.models.deepseek]].map(([v,n])=>`<option value="${v}" ${settings.llm_provider===v?'selected':''}>${n}</option>`).join('')}</select></label><dl><dt>OpenAI 密钥</dt><dd>${state.credentials.openai ? "已配置" : "未配置"}</dd><dt>DeepSeek 密钥</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">保存后，下次生成使用所选服务。配置状态不代表接口可用或余额充足。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向所选服务发送相关证券名称、关联主题和事件摘录。持有状态、金额、权重和复盘笔记仅保存在本机。投资赋能可选 OpenAI 网页检索，只按公开标题提取的关键词搜索。</p><div class="small muted"><label class="setting-check"><input id="setting-auto" type="checkbox" ${state.auto_refresh ? "checked" : ""} ${state.demo_mode ? "disabled" : ""}> 首页在前台时按来源自动更新</label>快讯每半小时核对，长篇约每两小时核对。政策、日程和行情按发布时段检查。切到后台或关闭页面后暂停，自动更新不调用模型。</div></section></div>`
+      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><label>解读模型<select id="setting-provider">${[['openai','OpenAI · '+state.models.openai],['deepseek','DeepSeek · '+state.models.deepseek]].map(([v,n])=>`<option value="${v}" ${settings.llm_provider===v?'selected':''}>${n}</option>`).join('')}</select></label><dl><dt>OpenAI 密钥</dt><dd>${state.credentials.openai ? "已配置" : "未配置"}</dd><dt>DeepSeek 密钥</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.free_sources ? "免费模式 · 已暂停" : state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">保存后，下次生成使用所选服务。配置状态不代表接口可用或余额充足。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向所选服务发送相关证券名称、关联主题和事件摘录。持有状态、金额、权重和复盘笔记仅保存在本机。投资赋能可选 OpenAI 网页检索，只按公开标题提取的关键词搜索。</p><div class="small muted"><label class="setting-check"><input id="setting-auto" type="checkbox" ${state.auto_refresh ? "checked" : ""} ${state.demo_mode ? "disabled" : ""}> 首页在前台时按来源自动更新</label>在「数据来源」逐项选择。日程和行情按发布时段检查。切到后台或关闭页面后暂停，自动更新不调用模型。</div></section></div>`
   );
 }
 function snapshotRows() {
@@ -468,7 +472,7 @@ function refreshSnapshots() {
   present(list);
   if (id) [...list.querySelectorAll("[data-report]")].find(b => b.dataset.report === id)?.focus({preventScroll:true});
 }
-function render() {
+function render(channelStart = "") {
   hideTooltip();
   if (view === "report" && report) {
     if (calendarReportId !== report.id) resetCalendar();
@@ -477,7 +481,7 @@ function render() {
   document
     .querySelectorAll(".nav")
     .forEach((b) => {
-      const current = b.dataset.view === ({housing:"assets",catalog:"settings"}[view] || view);
+      const current = b.dataset.view === ({housing:"assets",catalog:"settings",sources:"settings"}[view] || view);
       b.classList.toggle("active", current);
       if (current) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
@@ -488,6 +492,7 @@ function render() {
   $("#main").innerHTML = sectionNav() + ({
     housing: ()=>Housing.view(!!state.demo_mode),
     catalog: ()=>Catalog.view(!!state.demo_mode),
+    sources: Official.settings,
     report: reportView,
     assets: assetsView,
     settings: settingsView,
@@ -503,7 +508,8 @@ function render() {
   present($("#main"));
   UI.enhanceSelects($("#main"));
   if (view === "report") void Briefing.mount($("#briefing"), report, !!state.demo_mode);
-  if (view === "catalog") Catalog.mount($("#main"));
+  if (view === "catalog") Catalog.mount($("#main"), channelStart);
+  if (view === "sources") Official.mount();
   if (view === "housing") Housing.mount($("#main"),api,async (saved)=>{
     if(saved) {state.report=report=saved.report;}
     await refresh(true);
@@ -518,11 +524,11 @@ function detail(e) {
   selectedEvent = e;
   hideTooltip();
   const interactive = Investment.available(e, report, state, historyPinned);
-  const source = e.source_is_documentation ? e.source_name + ' · 接口说明' : e.source_name;
+  const source = e.broadcast ? "新闻联播栏目页 · Tushare 供稿，荔观整理" : e.source_is_documentation ? e.source_name + ' · 接口说明' : e.source_name;
   $("#detail-body").innerHTML = `
     <div class="dialoghead"><div><div class="small muted">${esc(e.display_phase || e.phase)} · ${esc(e.fact_status)}</div><h2 id="detail-title">${esc(e.title)}</h2><div class="reader-sync" role="status" data-raw hidden></div></div>${Reader.menu(e)}</div>
-    <div class="dialogcontent"><div class="reader-primary"><section class="detail-source"><p>${link(e.source_url,source)}${e.corpus ? ' · 经 Tushare 转引' : ''}${e.corpus?.flags?.includes('derived_title') ? ' · 标题取自正文' : ''}</p><div class="source-layout">${Investment.quote(e.quote_clean || e.quote, interactive)}</div>${e.corpus?.truncated ? '<p class="small muted">此处为正文节选，完整资料保存在本地。</p>' : ''}${e.also_reported_by?.length ? `<p class="small muted">同题报道 · ${esc(e.also_reported_by.join('、'))}</p>` : ''}</section>
-    <div class="facts detail-times">${field("公布时间", e.released_at ? date(e.released_at) : e.phase==='已公布' && e.date ? date(e.date) : '暂无公布记录')}${field("资料可得时间",date(e.known_at))}</div>
+    <div class="dialogcontent"><div class="reader-primary"><section class="detail-source"><p>${link(e.source_url,source)}${e.corpus ? ' · 经 Tushare 转引' : ''}${e.corpus?.flags?.includes('derived_title') ? ' · 标题取自正文' : ''}</p><div class="source-layout">${Investment.quote(e.quote_clean || e.quote, interactive)}</div>${e.corpus?.truncated || e.broadcast_truncated ? '<p class="small muted">此处为正文节选，完整资料保存在本地。</p>' : ''}${e.also_reported_by?.length ? `<p class="small muted">同题报道 · ${esc(e.also_reported_by.join('、'))}</p>` : ''}</section>
+    <div class="facts detail-times">${e.accepted_at ? field("EDGAR 受理时间", date(e.accepted_at)) : e.broadcast ? field("播出日", e.date) : field("公布时间", e.released_at ? date(e.released_at) : e.phase==='已公布' && e.date ? date(e.date) : '暂无公布记录')}${field("资料可得时间",date(e.known_at))}</div>
     ${(e.repo_changes || []).map(change => `<p>${esc(change.term)}逆回购${esc(change.basis)} · ${esc(change.prior_rate)}% → ${esc(change.rate)}%（${change.bp>0?'+':''}${esc(change.bp)} 个基点） · ${link(change.prior_url,change.prior_date+' 对照公告')}</p>`).join('')}
     ${e.lpr_check ? `<p class="lpr-check">两档报价与${link(e.lpr_check.source_url,e.lpr_check.source_name)}一致 · ${esc(e.lpr_check.quote)}<br><span class="small muted">本机取得官方报价 · ${esc(date(e.lpr_check.known_at))}</span></p>` : ''}
     ${(e.conflicting_sources || []).map(s => `<p>冲突来源 · ${link(s.source_url,s.source_name)} · ${esc(s.quote)}</p>`).join('')}
@@ -715,6 +721,7 @@ async function polling() {
       }
     } else if (view === 'report') {
       const replaced = syncVisibleReport();
+      if (!replaced && active.kind === "automatic") Official.update();
       if ((!replaced || $("#detail").open) && active.kind !== 'automatic') renderInPlace();
       if (active.kind !== 'automatic' || active.status === 'error') toast(active.message);
       return;
@@ -882,7 +889,7 @@ document.addEventListener("click", async (ev) => {
       view = b.dataset.view;
       history.replaceState(null,'', view==='report' ? location.pathname : '#'+view);
       if (view === "report") { report = state.report; historyPinned = false; homeSection="feed"; void checkUpdates(); }
-      render();
+      render(b.dataset.channelStart || "");
       window.scrollTo({top:0, behavior:'instant'});
       $('#main').focus({preventScroll:true});
       return;
@@ -946,6 +953,9 @@ document.addEventListener("click", async (ev) => {
       case "calendar-retry":
         calendarKey = null;
         updateCalendar();
+        break;
+      case "save-sources":
+        await Official.save();
         break;
       case "save-settings": {
         await api("settings", {

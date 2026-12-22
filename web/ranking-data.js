@@ -1,6 +1,6 @@
 // Generated from the local ranking code by scripts/ranking_examples.py --write.
 const RankingData = {
-  "version": "2026-12-21.2",
+  "version": "2026-12-22.1",
   "cases": [
     {
       "id": "watch",

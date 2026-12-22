@@ -20,7 +20,7 @@ const Catalog = (() => {
   function view(offline=false) {
     return `<section id="catalog-app"><div class="pagehead"><div><h1>数据启动台</h1><div class="muted small">${offline?'浏览合成事件、行情和住宅样例':'核对来源、采集状态与入库记录'}</div></div><span class="pill gray">本机数据</span></div><div id="catalog-summary" aria-live="polite"><div class="panel">正在读取本地库存…</div></div><section id="catalog-browser" hidden><div class="sectionhead"><h2>浏览已入库记录</h2><span class="small muted">每页 25 条</span></div><form id="catalog-filters" class="panel catalog-filters"><label>数据类别<select id="catalog-kind">${Object.entries(labels).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select></label><label id="catalog-source-label">来源<select id="catalog-source"><option value="">全部来源</option></select></label><label>关键词<input id="catalog-query" maxlength="120" placeholder="标题、摘要或记录编号"></label><button type="submit">搜索</button><button type="button" id="catalog-clear">重置</button></form><div id="catalog-records" aria-live="polite"></div></section><details id="catalog-import-head" class="panel secondary-tool"><summary>补充事件或行情<span>导入 JSON / CSV，最大 2 MB</span></summary><section id="catalog-import"><p class="small muted">事件必须含来源链接和资料可得时间；人工导入会单独标识，与联网采集的记录分开追溯。</p><label>数据类型<select id="import-type"><option value="events">宏观事件</option><option value="prices">收盘行情</option></select></label><label>选择文件<input id="import-file" type="file" accept=".json,.csv"></label><button class="primary" data-action="import">导入并校验</button><p class="small"><a href="/api/example?type=events">下载事件 JSON 示例</a><br><a href="/api/example?type=prices">下载行情 CSV 示例</a></p><div class="divider"></div><h3>事件后更新</h3><p class="small muted">尚未有结构化实际值的事件显示“等待数据”；可导入同一 ID 的公布值或修订值，旧版本保留。导入后可到历史页按资料可得时间生成回放。港股未复权价格仅保存为原始行情，不生成受除权影响的事件收益。</p></section></details><dialog id="catalog-detail" aria-labelledby="catalog-detail-title"><div id="catalog-detail-content"></div></dialog></section>`;
   }
-  async function mount(root) {
+  async function mount(root, channelStart="") {
     const host=root.querySelector('#catalog-app');
     let overview,kind='events',source='',query='',page=1,seq=0,detailSeq=0;
     const find=(s)=>host.querySelector(s);
@@ -37,6 +37,8 @@ const Catalog = (() => {
     const corpusTime = value => value ? '<span class="corpus-date">'+corpusDate(value)+'</span> '+esc(value.slice(11,19)) : '暂无';
     function checkStatus(row) {
       if (row.status==='error') return '<span class="source-error">'+esc(row.detail)+'</span>';
+      if (row.partial) return '<span class="source-error">'+esc(row.detail)+'</span>';
+      if (["美联储公告","BLS 统计数据","SEC 公司披露"].includes(row.name)) return esc(row.detail);
       if (row.alternate) return '备用来源 · '+esc(row.alternate);
       if (row.pending_close) return esc(row.pending_close)+' 收盘价待补';
       if (row.pending_intervals || row.backfill_warning) return esc(row.detail);
@@ -55,11 +57,11 @@ const Catalog = (() => {
       const latest = known.map(x=>x.latest).sort().at(-1);
       return `<section class="panel channels">
         <div class="sectionhead"><div><h2>资讯与政策档案</h2>
-        <p class="small muted">${known.length ? `${count(known.length)} 路 · ${count(countAll)} 条清洗记录 · 最新发布 ${esc(latest?.slice(0,16).replaceAll('-','/'))}` : state.demo_mode?'离线演示使用合成事件，不含付费语料。':'当前没有语料。可配置自己的 Tushare 权限并在首页更新资讯。'}</p></div>
-        ${known.length ? '<button id="browse-corpus">按日期查阅</button>' : ''}</div>
+        <p class="small muted">${known.length ? `${count(known.length)} 路 · ${count(countAll)} 条清洗记录 · 最近资料 ${esc(latest?.slice(0,16).replaceAll('-','/'))}` : state.demo_mode?'离线演示使用合成事件，不含付费语料。':'可在「数据来源」选择资讯渠道。官方公告保存在下方事件记录中。'}</p></div>
+        <div class="actions">${sources.some(r=>r.key==="broadcast" && r.articles) ? '<button data-channel="broadcast">新闻联播整理稿</button>' : ''}${known.length ? '<button id="browse-corpus">按日期查阅</button>' : ''}</div></div>
         ${unreadable.length ? `<p class="source-error">索引暂不可读 · ${esc(unreadable.map(x=>x.name).join('、'))}</p>` : ''}
         ${known.length ? `<details id="corpus-details"><summary>各路覆盖与清洗结果</summary>
-          <p class="muted small">含命令行归档。查询截止为已查时段的最晚终点（北京时间，不含该秒）。历史可能有空档，按日期查阅可核对当天覆盖。</p>
+          <p class="muted small">含命令行归档。联播按播出日展示，其他来源查询截止为已查时段的最晚终点（北京时间，不含该秒）。历史可能有空档，按日期查阅可核对当天覆盖。</p>
           <p class="muted small">原始行含重叠查询。按来源、发布时间和内容去重，保留改稿。隔离行只保留源本。</p>
           <div class="catalog-table-wrap"><table class="catalog-table corpus-table"><thead>
             <tr><th>来源</th><th>最早发布</th><th>最新发布</th><th>查询截止</th><th>原始行</th><th>已入索引</th><th>隔离</th><th>查阅</th></tr></thead>
@@ -69,7 +71,7 @@ const Catalog = (() => {
           </table></div></details>` : ''}
         ${checks.length ? `<details id="check-details"><summary>工作台更新记录 · ${failures.length ? `<span class="source-error">${failures.length} 路未更新，${esc(failures.map(x=>x.name).join('、'))}</span>` : '各路已检查'}${pending.length?' · '+pending.length+' 路待补':''}${alternate.length?' · '+alternate.length+' 路使用备用来源':''}</summary>
           <div class="catalog-table-wrap"><table class="catalog-table corpus-table"><thead><tr><th>来源</th><th>最近检查</th><th>最新有效日期</th><th>状态</th></tr></thead>
-          <tbody>${checks.map(x=>`<tr><td>${esc(x.name)}</td><td>${stamp(x.checked_at)}</td><td>${esc(x.latest||'暂无')}</td>
+          <tbody>${checks.map(x=>`<tr><td>${esc(x.name)}</td><td>${stamp(x.checked_at)}</td><td>${x.latest?.includes('T') ? stamp(x.latest) : esc(x.latest||'暂无')}</td>
             <td>${checkStatus(x)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
         <div id="channel-reader" hidden></div>
       </section>`;
@@ -115,12 +117,13 @@ const Catalog = (() => {
         if (!dest.isConnected || seq!==corpus.request) return;
         corpus.page=data.page;
         const clear=corpus.q ? '<button type="button" class="textbutton" id="clear-channel-query">清空关键词</button>' : '';
-        const coverage = data.coverage === 'checked' ? '已查询全天'
+        const coverage = data.coverage === 'checked' ? (data.date_only ? '已按播出日复查' : '已查询全天')
           : data.coverage === 'unseen' ? '本机尚未采集这一天的资料'
+          : data.date_only ? '当晚暂存，待按日复查'
           : data.through ? '仅查到 ' + esc(data.through.slice(11)) + ' 之前' : '仅查询部分时段';
         if (!data.total) {
           const {previous, following} = data.empty;
-          const note = data.coverage === 'unseen' ? '' : '，未找到匹配记录';
+          const note = data.coverage === 'unseen' ? '' : data.date_only && !corpus.q ? '，无可展示稿件' : '，未找到匹配记录';
           dest.innerHTML=`<p class="muted">${esc(data.day)} · ${coverage}${note}。</p><div class="actions">
             ${clear}
             ${corpus.q && (previous || following) ? '<span class="small muted">查相邻有记录日期的全部内容</span>' : ''}
@@ -129,7 +132,7 @@ const Catalog = (() => {
           return;
         }
         dest.innerHTML=`<p class="small muted">${esc(data.day)} · ${count(data.total)} 条结果 · ${coverage} ${clear}</p>${data.rows.map(r=>`<div class="corpus-item">
-          <span>${esc(r.published.slice(11))}</span><span>${esc(r.publisher)}</span>
+          <span>${esc(data.date_only ? r.style : r.published.slice(11))}</span><span>${esc(r.publisher)}</span>
           <button class="textbutton" data-article="${esc(r.id)}">${esc(r.title)}</button></div>`).join('')}
           <div class="catalog-pagination"><button data-channel-page="${data.page-1}" ${data.page<=1?'disabled':''}>上一页</button>
           <span>第 ${data.page} / ${data.pages} 页</span><button data-channel-page="${data.page+1}" ${data.page>=data.pages?'disabled':''}>下一页</button></div>`;
@@ -145,13 +148,14 @@ const Catalog = (() => {
         const a=await get('/article?'+new URLSearchParams({source,id,layout:'1'}));
         if(!host.isConnected||seq!==detailSeq||!dialog.open)return;
         dest.innerHTML=`<div class="dialoghead"><div><span class="small muted">${esc(a.publisher)} · ${esc(a.published)}</span><h2 id="catalog-detail-title">${esc(a.title)}</h2></div><button id="catalog-close">关闭</button></div>
-          <div class="dialogcontent"><p><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${a.url.startsWith('https://tushare.pro/document/')?'Tushare 接口说明 · 未提供原文链接':'查看原文'} ↗</a></p>
+          <div class="dialogcontent"><p><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${a.cleaned_only?'新闻联播栏目页 · Tushare 供稿，荔观整理':a.url.startsWith('https://tushare.pro/document/')?'Tushare 接口说明 · 未提供原文链接':'查看原文'} ↗</a></p>
           ${Article.render(a.layout, a.content || '来源仅提供标题')}
           <p class="small muted">${a.truncated?'超长正文已截取，完整源本保存在本机。':''}${a.flags.includes('derived_title')?'标题取自正文。':''}本机首次取得 ${stamp(a.known_at)} · 清洗版本 ${esc(a.cleaner)}</p>
-          <details><summary>核对源本</summary><p class="small digest">SHA-256 · ${esc(a.digest)}<br>响应内序号 ${a.position+1}</p>
+          ${a.cleaned_only ? `<p class="small muted">${esc(a.style)} · 仅提供播出日，原始响应独立保留。${a.style==='合辑'?'原稿缺少可靠分隔，保留整辑顺序。':''}</p>` : `<details><summary>核对源本</summary><p class="small digest">SHA-256 · ${esc(a.digest)}<br>响应内序号 ${a.position+1}</p>
           <p class="small muted">清洗可能省略表格格式或代码标签，可对照本机保存的原始正文字段。</p>
           <button type="button" id="compare-source">查看清洗前正文</button>
-          <div id="original-text" class="quote" aria-live="polite" hidden></div></details></div>`;
+          <div id="original-text" class="quote" aria-live="polite" hidden></div></details>`}</div>`;
+        if (a.cleaned_only) return;
         const toggle=find('#compare-source'), original=find('#original-text');
         toggle.onclick=async()=>{
           if (!original.hidden && original.dataset.loaded) {
@@ -245,7 +249,9 @@ const Catalog = (() => {
       overview=await get('');
       overview.sources.sort((a,b)=>sourceOrder(a.source)-sourceOrder(b.source)||a.source.localeCompare(b.source,'zh-CN'));
       if(!host.isConnected) return;
-      showOverview();find('#catalog-browser').hidden=false;filterSources();await browse();
+      showOverview();find('#catalog-browser').hidden=false;filterSources();
+      if (channelStart==="broadcast") openChannel("broadcast");
+      await browse();
     } catch(e) {
       if(host.isConnected) {find('#catalog-summary').innerHTML=`<div class="panel">${esc(e.message)} <button id="catalog-retry">重试</button></div>`;find('#catalog-retry').addEventListener('click',()=>{render();});}
     }
