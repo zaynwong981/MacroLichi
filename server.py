@@ -38,6 +38,7 @@ STATIC = {
     "/mark.svg": ("mark.svg", "image/svg+xml"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
     "/workbench.css": ("workbench.css", "text/css; charset=utf-8"),
+    "/official.js": ("official.js", "text/javascript; charset=utf-8"),
     "/briefing.js": ("briefing.js", "text/javascript; charset=utf-8"),
     "/article.js": ("article.js", "text/javascript; charset=utf-8"),
     "/article.css": ("article.css", "text/css; charset=utf-8"),
@@ -144,7 +145,7 @@ def handler_for(service, port):
                     if url.path.endswith("/article"):
                         identifier = q.get("id", [""])[0]
                         item = reading.detail(data, key, identifier, original=q.get("original") == ["1"])
-                        if q.get("layout") == ["1"] and "content" in item:
+                        if q.get("layout") == ["1"] and "content" in item and not item.get("cleaned_only"):
                             item["layout"] = article_layout.catalog_article(service.store, key, identifier, item)
                         return self.send(200, item)
                     return self.send(200, reading.browse(data, key, q.get("day", [""])[0],
@@ -280,6 +281,8 @@ def handler_for(service, port):
                     result = service.save_profile(body)
                 elif route == "/api/settings":
                     result = service.save_settings(body)
+                elif route == "/api/sources":
+                    result = service.save_sources(body)
                 elif route == "/api/watch":
                     result = service.watch(body)
                 elif route == "/api/investment":
@@ -364,9 +367,11 @@ def desktop_session(root, port):
             except BlockingIOError:
                 marker.seek(0)
                 info = marker.read(128).split()
-                if len(info) == 2 and info[0] in {str(p) for p in DEFAULT_PORTS}:
+                if len(info) in (2, 3) and info[0] in {str(p) for p in DEFAULT_PORTS}:
                     if info[1] != core.VERSION:
                         raise ValueError("另一个终端仍在运行旧版本。请在原终端按 Ctrl+C 后再启动。")
+                    if (info[2:] == ["free"]) != (os.environ.get("MACROLICHI_FREE_SOURCES") == "1"):
+                        raise ValueError("当前工作区的数据模式不同。请先停止原服务，再用所需模式启动。")
                     yield None, int(info[0])
                     return
                 time.sleep(.1)
@@ -407,7 +412,8 @@ def serve(root, port, launch):
             os.environ["MACROLICHI_OFFLINE_DEMO"] = "1"
         with open_server(service, port) as server:
             if marker is not None:
-                marker.write(f"{server.server_port} {core.VERSION}\n")
+                mode = " free" if os.environ.get("MACROLICHI_FREE_SOURCES") == "1" else ""
+                marker.write(f"{server.server_port} {core.VERSION}{mode}\n")
                 marker.flush()
             announce(server.server_port, launch)
             server.serve_forever()
@@ -422,7 +428,11 @@ def main():
     ap.add_argument("--workspace", type=Path, default=ROOT,
                     help="Isolated runtime root; its data/ directory holds the database")
     ap.add_argument("--demo", action="store_true", help="Offline synthetic demo; requires a separate --workspace")
+    ap.add_argument("--free-sources", action="store_true",
+                    help="Disable Tushare network access, leaving local archives and model preferences intact")
     args = ap.parse_args()
+    if args.free_sources:
+        os.environ["MACROLICHI_FREE_SOURCES"] = "1"
     if args.port is not None and not 0 <= args.port <= 65535:
         ap.error("端口应为 0 到 65535 的整数")
     if args.demo:
