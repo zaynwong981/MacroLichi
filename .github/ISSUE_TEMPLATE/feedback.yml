@@ -3,12 +3,12 @@ description: 记录一个问题，给出复现过程和希望的结果
 body:
   - type: markdown
     attributes:
-      value: 请勿上传真实持仓、金额、密钥或付费语料。优先使用合成示例。
+      value: 请用合成示例复现。请勿上传真实持仓、金额、密钥、SEC 联络邮箱、原始响应或付费语料。
   - type: input
     id: version
     attributes:
       label: 版本与页面
-      placeholder: v0.10.0 / 研究工作台 / Chrome
+      placeholder: v0.10.1 / 数据来源 / Chrome / 免费数据模式
     validations:
       required: true
   - type: textarea
