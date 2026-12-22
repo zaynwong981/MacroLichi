@@ -10,6 +10,7 @@
 | --- | --- |
 | 本机服务如何启动、限制请求和区分演示库 | [server.py](server.py) · [demo.py](macro/demo.py) |
 | 事件版本、源本和报告如何保存 | [store.py](macro/store.py) · [governance.py](macro/governance.py) · [service.py](macro/service.py) |
+| 怎样选择来源、加载美国官方数据和联播整理稿 | [channels.py](macro/channels.py) · [official.py](macro/official.py) · [broadcast.py](macro/broadcast.py) · [来源说明](docs/数据来源与AKShare评估.md) |
 | 数据何时更新，哪些资料可进入工作台 | [refresh.py](macro/refresh.py) · [corpus.py](macro/corpus.py) · [reading.py](macro/reading.py) |
 | 相关资讯如何打分和去重 | [算法与例题](docs/资讯推荐算法.md) · [signals.py](macro/signals.py) · [feed.py](macro/feed.py) · [release_facts.py](macro/release_facts.py) |
 | 日、月、年如何取样与计算行情 | [briefing.py](macro/briefing.py) · [briefing.js](web/briefing.js) |
@@ -32,7 +33,7 @@
                          核对证据 → 选择方法 → 记录判断 → 追加复盘
 ```
 
-推荐流与周期研究分开选材。日度市场不代入个人组合。月度和年度以现在的清单回看，同一时期若资料只集中在一段会限制生成。新闻联播文字稿可独立归档，工作台、模型和报告导出不使用该来源。
+推荐流与周期研究分开选材。日度市场不代入个人组合。月度和年度以现在的清单回看，同一时期若资料只集中在一段会限制生成。新闻联播原始响应独立归档。工作台按播出日查整理稿，正文从已核验的源页按需重建。无法可靠分条的快讯合辑只供查阅。
 
 界面使用原生 HTML、CSS 和 JavaScript。日常启动不需要前端构建、Node、云数据库或托管账号。Python 服务与浏览器通过本机回环地址通信。模型请求只从服务端发出。
 
