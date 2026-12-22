@@ -10,6 +10,7 @@ if not any(files):
 patterns = [
     ('credential-shaped-value', re.compile(r'\b(?:sk-[A-Za-z0-9_-]{24,}|gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{30,})\b')),
     ('private-key', re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----')),
+    ('configured-contact', re.compile(r'^\s*(?:export\s+)?SEC_CONTACT\s*=\s*[^\s@]+@[^\s@]+', re.M)),
     ('configured-secret', re.compile(r'^\s*(?:TUSHARE_TOKEN|OPENAI_API_KEY|DEEPSEEK_API_KEY|ARK_API_KEY)\s*=\s*[\x22\x27]?[A-Za-z0-9_-]{20,}', re.M)),
 ]
 issues = []
