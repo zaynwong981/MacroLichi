@@ -1,7 +1,11 @@
 """Resumable official monthly releases. No model, credentials or synthetic fill."""
+import gzip
+import hashlib
 import json
 import re
 import time
+import zlib
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
@@ -58,7 +62,7 @@ def discover(store, capture, progress, max_pages=150):
     return manifest
 
 
-def collect(store, progress=lambda msg:None, discover_pages=150, refresh=False):
+def collect(store, progress=lambda msg:None, discover_pages=150, refresh=False, latest_only=False):
     capture=governance.Capture(store);accepted=[];errors=[]
     status={'status':'running','started_at':core.now(),'accepted':[],'errors':[]}
     store.put('housing_collection',status)
@@ -69,6 +73,8 @@ def collect(store, progress=lambda msg:None, discover_pages=150, refresh=False):
         # Recheck the latest release for official revisions; old complete
         # months are resumed from SQLite unless a full refresh is requested.
         todo=sorted(m for m in manifest if m in months() and (refresh or m not in have or m==latest))
+        if latest_only:
+            todo = [latest] if latest else []
         consecutive_network_errors=0
         for i,month in enumerate(todo):
             progress(f'采集70城：{month} · {i+1}/{len(todo)}')
@@ -98,7 +104,8 @@ def collect(store, progress=lambda msg:None, discover_pages=150, refresh=False):
                 progress('官方来源连续连接失败，本次暂停；已有月份保留，下次从缺月继续')
                 break
             time.sleep(.12)
-        complete_january_2011(store, capture)
+        if not latest_only:
+            complete_january_2011(store, capture)
         missing=[m for m in months() if m not in {r['month'] for r in housing.release_rows(store)}]
         status.update(status='partial' if errors or missing else 'complete',ended_at=core.now(),missing=missing,run_id=capture.id)
         with store.connect() as c:
@@ -135,8 +142,49 @@ def complete_january_2011(store, capture):
     housing.save_release(store,release,facts,raw['id'],run_id=capture.id)
 
 LPR_HISTORY='https://www.chinamoney.com.cn/ags/ms/cm-u-bk-currency/LprHis?lang=CN'
+LPR_PAGE='https://www.chinamoney.com.cn/chinese/bklpr/'
 SZ_POLICY='https://www.sz.gov.cn/cn/xxgk/zfxxgj/tzgg/content/mpost_12759894.html'
 NATIONAL_POLICY='https://www.pbc.gov.cn/goutongjiaoliu/113456/113469/2025092212554346308/index.html'
+
+
+def lpr_evidence(store, days, cutoff):
+    """Confirm only the two published levels against the as-of local official receipt."""
+    if not days:
+        return {}
+    evidence = {}
+    with store.connect() as c:
+        for doc in housing.documents(store, cutoff.isoformat()):
+            day = doc.get("date")
+            if (day not in days or doc.get("kind") != "lpr" or doc.get("source_url") != LPR_PAGE
+                    or doc.get("data_url") != LPR_HISTORY or doc.get("source_name") != "中国货币网"):
+                continue
+            row = c.execute("""SELECT r.fetched_at,r.sha256,o.raw_bytes,o.gzip_body
+                            FROM raw_responses r JOIN raw_objects o USING(sha256)
+                            WHERE r.id=? AND r.source='中国货币网' AND r.url=?""",
+                            (doc.get("raw_id"), LPR_HISTORY)).fetchone()
+            if not row:
+                continue
+            try:
+                if not (core.dt(row["fetched_at"]) <= core.dt(doc["known_at"]) <= cutoff
+                        and core.dt(doc["published_at"]) <= cutoff):
+                    continue
+                raw = gzip.decompress(row["gzip_body"])
+                if len(raw) != row["raw_bytes"] or hashlib.sha256(raw).hexdigest() != row["sha256"]:
+                    continue
+                result = json.loads(raw)
+                if str(result["head"]["rep_code"]) != "200":
+                    continue
+                item, = (r for r in result["records"] if r["showDateCN"] == day)
+                levels = tuple(Decimal(str(item[k])) for k in ("1Y", "5Y"))
+                if (not all(v.is_finite() and 0 <= v <= 30 for v in levels)
+                        or levels != tuple(Decimal(str(doc["rates"][k])) for k in ("1y", "5y"))):
+                    continue
+            except (OSError, EOFError, zlib.error, ValueError, TypeError, KeyError, InvalidOperation):
+                continue
+            evidence[day] = levels, dict(source_name="中国货币网", source_url=LPR_PAGE,
+                known_at=doc["known_at"], digest=row["sha256"],
+                quote=f"{day} · 1 年期 {levels[0]:f}% · 5 年期以上 {levels[1]:f}%")
+    return evidence
 
 
 def collect_documents(store):
@@ -148,12 +196,24 @@ def collect_documents(store):
             if kind=='lpr':
                 result=json.loads(raw)
                 if str(result.get('head',{}).get('rep_code'))!='200' or not result.get('records'):raise ValueError('LPR源未返回可用报价：'+str(result.get('data',{}).get('message','')))
+                observed = core.dt(core.now()).astimezone(core.CN)
+                today = observed.date().isoformat()
+                saved = {d['date']: d for d in housing.documents(store) if d['kind'] == 'lpr'}
                 for r in result.get('records',[]):
                     day=r['showDateCN'];core.dt(day+'T23:59:59+08:00')
-                    if not '2020-01-01'<=day<=core.now()[:10]:continue
+                    if not '2020-01-01'<=day<=today:continue
                     rates={'1y':float(r['1Y']),'5y':float(r['5Y'])}
                     for v in rates.values():housing.number(v,'LPR',0,30)
-                    doc=dict(id='lpr-'+day,kind='lpr',city='全国',title=day+'贷款市场报价利率',date=day,rates=rates,published_at=day+'T23:59:59+08:00',source_url='https://www.chinamoney.com.cn/chinese/bklpr/',data_url=url,source_name='中国货币网',verification='直接解析官网历史报价端点；端点来自页面脚本，日期仅精确到日，保守采用当日结束。')
+                    doc=dict(id='lpr-'+day,kind='lpr',city='全国',title=day+'贷款市场报价利率',date=day,rates=rates,published_at=day+'T23:59:59+08:00',source_url=LPR_PAGE,data_url=url,source_name='中国货币网',verification='直接解析官网历史报价端点；端点来自页面脚本，日期仅精确到日，保守采用当日结束。')
+                    # Day-only publications are observable once the official response arrives.
+                    # Reuse that bound on repeated checks instead of inventing new revisions.
+                    prior = saved.get(day)
+                    if prior and prior.get('time_basis') == 'first_observation' and prior['rates'] == rates:
+                        for field in ('time_basis', 'published_at', 'verification'):
+                            doc[field] = prior[field]
+                    elif day == today:
+                        doc.update(time_basis='first_observation', published_at=observed.isoformat(),
+                                   verification='中国货币网仅标注报价日期。当日已从官网取得报价，以本机首次取得时间作为发布时间上限。')
                     housing.save_document(store,doc,raw_id,run_id=capture.id);accepted+=1
             else:
                 soup=BeautifulSoup(raw,'html.parser');text=soup.get_text(' ',strip=True)

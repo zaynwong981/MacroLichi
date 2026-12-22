@@ -203,11 +203,39 @@ const Display = (() => {
       "代表外国公司股票权益的凭证；与港股或 A 股可能属于同一发行人。",
     ],
   };
+  // Return the first editable field so a collapsed or filtered card can be revealed.
+  function portfolioIssue(assets, mode, selectedIds) {
+    const symbols = {A:/^\d{6}\.(SH|SZ|BJ)$/, HK:/^\d{5}\.HK$/, US:/^[A-Z][A-Z0-9.-]{0,14}$/};
+    const examples = {A:'600036.SH', HK:'00700.HK', US:'AAPL'};
+    const seen = new Map();
+    let total = 0;
+    for (const [index, asset] of assets.entries()) {
+      const error = (field, message) => ({index, field, message});
+      if (!symbols[asset.market]?.test(asset.id)) return error('id', '请核对市场与证券代码，例如 '+examples[asset.market]);
+      if (seen.has(asset.id)) return {...error('id','证券代码重复，请修改或删除重复项'), previous:seen.get(asset.id)};
+      seen.set(asset.id,index);
+      if (!asset.name.trim()) return error('name','请填写证券名称');
+      if (asset.holding != null && (!Number.isFinite(asset.holding) || asset.holding < 0))
+        return error('holding','持仓金额需为零或正数');
+      if (asset.weight != null) {
+        if (!Number.isFinite(asset.weight) || asset.weight < 0 || asset.weight > 100)
+          return error('weight','权重应在 0% 到 100% 之间');
+        total += asset.weight;
+        if (total > 100.000001) return error('weight','关注池内已填权重之和不能超过 100%');
+      }
+    }
+    if (!['cash','general'].includes(mode) &&
+        !assets.some(a => mode==='all' || mode===a.market || (mode==='custom' && selectedIds.includes(a.id))))
+      return {message:'请至少选择一只证券，或改用现金观望、市场概览'};
+    return null;
+  }
   return {
+    portfolioIssue,
     date,
     dayKey,
     shiftDay,
     shiftMonth,
+    changeClass: (value) => value == null ? "" : value > 0 ? "change-up" : value < 0 ? "change-down" : "change-flat",
     range,
     eventDay,
     onDay,

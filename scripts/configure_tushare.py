@@ -41,7 +41,7 @@ def main():
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
-    print("已保存到项目 .env.local（仅当前用户可读写）。")
+    print("已保存到项目 .env.local。请确保只有本人可读取该文件。")
     print("Token 未显示、未发送；接口权限尚未验证。")
     return 0
 

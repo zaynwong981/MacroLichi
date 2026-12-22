@@ -8,7 +8,7 @@ body:
     id: version
     attributes:
       label: 版本与页面
-      placeholder: v0.5.0 / 关注资产 / Chrome
+      placeholder: v0.10.0 / 研究工作台 / Chrome
     validations:
       required: true
   - type: textarea

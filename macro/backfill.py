@@ -266,7 +266,8 @@ def _split_chunk(store, chunk, reason, observed_rows=0):
     return True
 
 
-def _split_if_truncated(store, chunk, raw_rows, threshold=1000):
+def _split_if_truncated(store, chunk, raw_rows, threshold=None):
+    threshold = threshold or {"news": 1500, "npr": 500, "major_news": 400}.get(chunk["source"], 1000)
     if raw_rows < threshold:
         return False
     return _split_chunk(store, chunk, "provider_limit_threshold", raw_rows)

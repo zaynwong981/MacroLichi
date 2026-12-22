@@ -8,8 +8,8 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-VERSION = "0.6.2"
-RULE_VERSION = "2026-09-28.4"
+VERSION = "0.10.0"
+RULE_VERSION = "2026-12-21.2"
 UTC = timezone.utc
 CN = ZoneInfo("Asia/Shanghai")
 FACTORS = ["中国利率", "中国需求", "美元利率", "人民币汇率", "风险偏好"]
@@ -109,6 +109,10 @@ def phase(event, cutoff):
     released = event.get("released_at")
     if released and dt(released) <= cutoff:
         return "已公布"
+    if (not released and event.get("id", "").startswith("pboc-omo-") and event.get("date") and
+            event["date"] <= cutoff.astimezone(CN).date().isoformat() and
+            event.get("known_at") and dt(event["known_at"]) <= cutoff):
+        return "已公布"
     t = event_time(event)
     if t:
         return "待公布" if t > cutoff else "等待数据"
@@ -193,9 +197,10 @@ def validate_assets(profile):
     if (
         not isinstance(profile, dict)
         or not isinstance(profile.get("assets"), list)
-        or not 1 <= len(profile["assets"]) <= 50
+        or len(profile["assets"]) > 50
+        or (not profile["assets"] and profile.get("selection_mode") not in ["cash", "general"])
     ):
-        raise ValueError("请保留 1–50 个关注证券")
+        raise ValueError("关注池最多 50 只证券，空组合可选择现金观望或市场概览")
     if profile.get("base_currency") not in ["CNY", "USD", "HKD"]:
         raise ValueError("不支持该记账币种")
     if profile.get("weight_scope") not in ["watchlist", "partial", "full"]:
@@ -203,8 +208,10 @@ def validate_assets(profile):
     from .portfolio import HORIZONS, selected
     if profile.get('horizon') is not None and profile['horizon'] not in HORIZONS + ['1–4 周','1–3 个月','长期关注']:
         raise ValueError('关注期限无效')
-    if profile.get('selection_mode','all') not in ['all','A','HK','US','custom']:
+    if profile.get('selection_mode','all') not in ['all','A','HK','US','custom','cash','general']:
         raise ValueError('组合选择方式无效')
+    if profile.get('topic', '') not in ['', *FACTORS]:
+        raise ValueError('未知关注主题')
     ids = profile.get('selected_ids', [])
     if not isinstance(ids,list) or any(not isinstance(x,str) for x in ids) or len(set(ids)) != len(ids):
         raise ValueError('自定义组合无效')
@@ -241,11 +248,15 @@ def validate_assets(profile):
             f not in FACTORS for f in a["factors"]
         ):
             raise ValueError("资产暴露标签无效")
+        if "business_market" in a and (a["market"] != "US" or a["business_market"] not in ("CN", "other")):
+            raise ValueError("请为美股选择有效的主要经营市场")
+        if a.get('position', 'watch') not in ['watch', 'held']:
+            raise ValueError('请选择持有或关注')
         if a.get('holding') is not None and finite(a['holding']) < 0:
             raise ValueError('持仓金额不能为负数')
         if a.get("weight") is not None:
             w = finite(a["weight"])
-            if not 0 <= w <= 500:
+            if not 0 <= w <= 100:
                 raise ValueError("权重需为 0–100")
             total += w
         for k in ["industry", "exposure_basis"]:
@@ -253,7 +264,7 @@ def validate_assets(profile):
                 raise ValueError("行业或暴露依据无效")
     if total > 100.000001:
         raise ValueError("录入权重之和不能超过 100%")
-    if not selected(profile):
+    if not selected(profile) and profile.get('selection_mode') not in ['general','cash']:
         raise ValueError('请至少选择一只关注证券')
     return profile
 

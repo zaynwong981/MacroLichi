@@ -26,15 +26,18 @@ ALLOWED = {
     "api.so-gov.cn",  # Public search API linked by the NBS website.
     "www.bea.gov",
     "www.bls.gov",
+    "www.newyorkfed.org",
     "www.pbc.gov.cn",
     "www.chinamoney.com.cn",
     "api.tushare.pro",
     "api.deepseek.com",
+    "api.openai.com",
     "query1.finance.yahoo.com",
 }
 FED = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 NBS = "https://www.stats.gov.cn/sj/fbrc/bnxxfb/"
 BEA = "https://www.bea.gov/news/schedule"
+NYFED = "https://www.newyorkfed.org/research/calendars/nationalecon_cal"
 BLS = "https://www.bls.gov/schedule/news_release/bls.ics"
 PBOC = "https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/index.html"
 H10 = "https://www.federalreserve.gov/releases/h10/hist/dat00_ch.htm"
@@ -88,7 +91,7 @@ def secret(name):
     return ""
 
 
-def request(url, payload=None, headers=None, timeout=18, form=False):
+def request(url, payload=None, headers=None, timeout=18, form=False, *, raw_bytes=False):
     if os.environ.get("MACROLICHI_OFFLINE_DEMO") == "1":
         raise SourceError("离线合成体验模式不连接数据源或模型服务")
     parsed = urlparse(url)
@@ -127,6 +130,8 @@ def request(url, payload=None, headers=None, timeout=18, form=False):
         ) as response:
             raw = response.read(max_bytes + 1)
             encoding = response.headers.get("Content-Encoding", "").lower()
+        if len(raw) > max_bytes:
+            raise SourceError("响应过大")
         if encoding == "gzip":
             try:
                 raw = gzip.decompress(raw)
@@ -134,6 +139,10 @@ def request(url, payload=None, headers=None, timeout=18, form=False):
                 raise SourceError("压缩响应解码失败") from None
         if len(raw) > max_bytes:
             raise SourceError("响应过大")
+        if raw_bytes:
+            # Preserve the exact decoded HTTP entity for the corpus. Transport gzip
+            # has been removed; there is no text decoding or re-serialization.
+            return raw
         body = raw.decode("utf-8", errors="replace")
         capture = getattr(_CAPTURE, "capture", None)
         if capture:
@@ -247,11 +256,13 @@ def fed_events():
             d = row.select_one(".fomc-meeting__date")
             if not m or not d:
                 continue
-            month = MONTHS.get(m.get_text(strip=True))
+            labels = m.get_text(strip=True).split("/")
+            months = [next((v for k,v in MONTHS.items() if len(label.strip())>=3
+                            and k.lower().startswith(label.strip().lower())), None) for label in labels]
             nums = re.findall(r"\d+", d.get_text())
-            if not month or not nums:
+            if not all(months) or not nums:
                 continue
-            date = f"{int(year[1]):04}-{month:02}-{int(nums[-1]):02}"
+            date = f"{int(year[1]):04}-{months[-1]:02}-{int(nums[-1]):02}"
             out.append(
                 base(
                     "fed-fomc-" + date,
@@ -262,7 +273,7 @@ def fed_events():
                     row.get_text(" ", strip=True),
                     ["美元利率", "人民币汇率", "风险偏好"],
                     date=date,
-                    start_date=f"{int(year[1]):04}-{month:02}-{int(nums[0]):02}",
+                    start_date=f"{int(year[1]):04}-{months[0]:02}-{int(nums[0]):02}",
                     kind="calendar",
                     precision="date",
                     reference=date[:7],
@@ -375,10 +386,20 @@ def nbs_events():
 def bea_events():
     s = soup(BEA)
     out = []
-    year = dt(now()).astimezone(CN).year
+    default_year = dt(now()).astimezone(CN).year
+    table = None
     for tr in s.select("table tr"):
         text = tr.get_text(" ", strip=True)
-        if not re.search(r"GDP|Personal Income and Outlays", text):
+        parent = tr.find_parent("table")
+        if parent is not table:
+            table, year = parent, default_year
+        if tr.find("th") and (header := re.search(r"\bYear\s+(20\d{2})\b", text)):
+            year = int(header[1])
+            continue
+        # A GDP release also lists State Personal Income. Only the full name
+        # identifies the separate PCE release, often at the exact same minute.
+        indicator = re.search(r"\b(?:GDP|Personal Income and Outlays)\b", text)
+        if not indicator:
             continue
         m = re.search(
             r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d+)\s+(\d+:\d+)\s+(AM|PM)",
@@ -391,7 +412,7 @@ def bea_events():
         ).replace(tzinfo=ZoneInfo("America/New_York"))
         title = (
             "美国个人收入与支出（含 PCE）"
-            if "Personal Income" in text
+            if indicator[0] == "Personal Income and Outlays"
             else "美国 GDP 发布"
         )
         out.append(
@@ -416,8 +437,99 @@ def bea_events():
     return list({(e["title"], e["scheduled_at"]): e for e in out}.values())
 
 
+def nyfed_month(page):
+    for node in page.select(".ts-data-table-head"):
+        match = re.fullmatch(r"([A-Za-z]+)\s+(20\d{2})", node.get_text(" ", strip=True))
+        if match and match[1] in MONTHS:
+            return int(match[2]), MONTHS[match[1]]
+    raise SourceError("纽约联储未提供可核对的月份")
+
+
+def nyfed_releases(page, url):
+    """Use only labelled Eastern-time rows whose outgoing link identifies BLS."""
+    year, month = nyfed_month(page)
+    if not re.search("all Eastern Time", page.get_text(" ", strip=True), re.I):
+        raise SourceError("纽约联储日程缺少时区说明")
+    wanted = {"Consumer Price Index": ("cpi", "美国 CPI 发布"),
+              "Employment Situation": ("jobs", "美国就业报告（含非农就业）发布")}
+    out = []
+    for link in page.select("span.ts-accordion-content a[href]"):
+        title = link.get_text(" ", strip=True)
+        if title not in wanted or urlparse(link["href"]).hostname != "www.bls.gov":
+            continue
+        code, label = wanted[title]
+        cell = link.find_parent("div")
+        day = cell.find(string=True, recursive=False) if cell else None
+        if not day or not re.fullmatch(r"\s*\d{1,2}\s*", day):
+            continue
+        # Never borrow a time from a subsequent link in the same day.
+        time_text = ""
+        for sibling in link.next_siblings:
+            if getattr(sibling, "name", None) == "a":
+                break
+            time_text += sibling.get_text() if getattr(sibling, "name", None) else str(sibling)
+        when = re.search(r"\((\d{1,2}):(\d{2})\)", time_text)
+        if not when:
+            continue
+        try:
+            local = datetime(year, month, int(day), int(when[1]), int(when[2]),
+                             tzinfo=ZoneInfo("America/New_York"))
+        except ValueError:
+            continue
+        date = local.date().isoformat()
+        out.append(base(f"bls-{code}-{date}", label, "US", url, "纽约联储经济日历",
+                        f"{date} · {title} ({when[1]}:{when[2]}) · Eastern Time",
+                        ["美元利率", "人民币汇率"], date=date, scheduled_at=local.isoformat(),
+                        kind="calendar", precision="minute", reference="以 BLS 正式发布稿统计期为准",
+                        timing_status="纽约联储转载日程，待 BLS 核对"))
+    return out
+
+
+def nyfed_events():
+    today = dt(now()).astimezone(ZoneInfo("America/New_York")).date()
+    target = (today.year, today.month)
+    url = NYFED
+    results = []
+    visited = set()
+    # The landing page can still contain the preceding month. Follow labelled
+    # calendar navigation only; HTTP 200 can also be a "Page Not Found" page.
+    for _ in range(3):
+        if url in visited or urlparse(url).hostname != "www.newyorkfed.org":
+            break
+        visited.add(url)
+        try:
+            page = BeautifulSoup(request(url, timeout=10), "html.parser")
+            current = nyfed_month(page)
+            if current >= target:
+                if current > target and not results:
+                    break
+                results.extend(nyfed_releases(page, url))
+        except SourceError:
+            break
+        if current > target or (current == target and today.day < 23):
+            break
+        nxt = next((a["href"] for a in page.select("a[href]") if
+                    a.get_text(strip=True).upper() == "NEXT MONTH"), None)
+        if not nxt or not re.fullmatch(r"/research/calendars/i-[a-z]{3}\d{2}\.html", nxt):
+            break
+        url = urljoin(url, nxt)
+    if not results:
+        raise SourceError("纽约联储没有可核对的当月日程")
+    return results
+
+
 def bls_events():
-    text = request(BLS)
+    try:
+        return bls_primary()
+    except SourceError as primary:
+        try:
+            return nyfed_events()
+        except SourceError:
+            raise SourceError(str(primary) + "，纽约联储备用日历也未更新") from None
+
+
+def bls_primary():
+    text = request(BLS, timeout=10)
     out = []
     for block in text.split("BEGIN:VEVENT")[1:]:
         title = re.search(r"SUMMARY:(.+)", block)
@@ -434,9 +546,11 @@ def bls_events():
                 "UTC" if value.endswith("Z") else (start[1] or "America/New_York")
             )
         )
+        t = t.astimezone(ZoneInfo("America/New_York"))
+        code = "cpi" if "consumer price" in title[1].lower() else "jobs"
         out.append(
             base(
-                "bls-" + digest(title[1] + value),
+                f"bls-{code}-{t.date().isoformat()}",
                 title[1].strip(),
                 "US",
                 BLS,
@@ -492,12 +606,10 @@ def pboc_detail_event(entry):
     page = soup(entry["url"])
     text = page.get_text(" ", strip=True)
     m = re.search(r"(20\d{2}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})", text)
+    published_time = m[2] if m else None
     if not m and entry.get("list_date"):
-        m = re.match(r"(20\d{2}-\d{2}-\d{2})", entry["list_date"])
-        published_time = "00:00:00"
-    else:
-        published_time = m[2] if m else None
-    if not m or not published_time:
+        m = re.fullmatch(r"(20\d{2}-\d{2}-\d{2})", entry["list_date"])
+    if not m:
         raise SourceError("央行公告发布时间结构变化")
     content_node = page.select_one("#zoom, .TRS_Editor, article, .article-content")
     if not content_node:
@@ -512,7 +624,8 @@ def pboc_detail_event(entry):
         quote,
         ["中国利率"],
         date=m[1],
-        released_at=m[1] + "T" + published_time + "+08:00",
+        released_at=m[1] + "T" + published_time + "+08:00" if published_time else None,
+        precision="second" if published_time else "date",
         kind="policy",
         rate=None,
         maturity=None,
@@ -535,9 +648,15 @@ def pboc_detail_event(entry):
     return event
 
 
-def pboc_events():
-    entries, _ = pboc_page_entries(1)
-    out = [pboc_detail_event(entry) for entry in entries[:2]]
+def pboc_events(since=None):
+    entries, total = pboc_page_entries(1)
+    since = since or (dt(now()).astimezone(CN).date()-timedelta(days=7)).isoformat()
+    dates = [e["list_date"] for e in entries if e.get("list_date")]
+    if dates and min(dates) >= since and total > 1:
+        extra, _ = pboc_page_entries(2)
+        entries = list({e["url"]:e for e in entries+extra}.values())
+    planned = [e for e in entries if e.get("list_date") and e["list_date"] >= since]
+    out = [pboc_detail_event(entry) for entry in (planned or entries[:2])]
     if not out:
         raise SourceError("未读取到当期央行公告")
     return out
@@ -558,7 +677,7 @@ def _window_datetime(value, default):
 
 
 def corpus_events(api, start=None, end=None, return_stats=False):
-    if api == "cctv_news":
+    if api not in {"news", "npr", "major_news"}:
         return []
     end = _window_datetime(end, dt(now()).astimezone(CN) if end is None else None)
     default_delta = timedelta(days=7) if api == "npr" else timedelta(hours=6)
@@ -733,14 +852,17 @@ def yahoo_prices(asset, start=None, end=None):
     x = json.loads(request(url))["chart"]["result"][0]
     adjusted = (x["indicators"].get("adjclose") or [{}])[0].get("adjclose", [])
     tz = ZoneInfo(x["meta"].get("exchangeTimezoneName", "America/New_York"))
+    positions, missing = [], []
     for i, ts in enumerate(x.get("timestamp", [])):
         date = datetime.fromtimestamp(ts, tz).date()
         close_at = datetime.combine(date, datetime.min.time(), tz).replace(hour=16)
-        if date < start.date() or date > end.date():
+        if date < start.date() or date > end.date() or close_at > end:
             continue
         value = adjusted[i] if i < len(adjusted) else None
         if value is None:
+            missing.append(date.isoformat())
             continue
+        positions.append(i)
         out.append(
             {
                 "asset_id": asset["id"],
@@ -761,7 +883,7 @@ def yahoo_prices(asset, start=None, end=None):
     capture = getattr(_CAPTURE, "capture", None)
     response_id = getattr(_CAPTURE, "last_raw_response_id", None)
     if capture and response_id:
-        for position, row in enumerate(out):
+        for position, row in zip(positions, out):
             capture.row(
                 response_id,
                 getattr(_CAPTURE, "source", "行情 " + asset["id"]),
@@ -771,7 +893,11 @@ def yahoo_prices(asset, start=None, end=None):
                 asset["id"] + ":" + row["date"],
                 position,
             )
-    return [validate_price(r) for r in out]
+    valid = [validate_price(r) for r in out]
+    if missing and max(missing) > max(r["date"] for r in valid):
+        # Transport metadata is kept out of price hashes. Don't synthesize a close.
+        _CAPTURE.pending_close = max(missing)
+    return valid
 
 
 def market_data(asset, start=None, end=None):
@@ -859,7 +985,7 @@ def corpus_range(api, start, end):
     def window(a,b):
         rows, stats = corpus_events(api,a,b,return_stats=True)
         # Conservative provider row limit; never silently admit a possibly truncated batch.
-        if stats['raw_rows'] >= 1000:
+        if stats['raw_rows'] >= {"news": 1500, "major_news": 400, "npr": 500}[api]:
             if b-a <= timedelta(minutes=5):
                 raise SourceError('语料返回达到窗口上限，请缩小范围核验')
             mid=a+(b-a)/2
@@ -874,27 +1000,32 @@ def corpus_range(api, start, end):
     return result
 
 
-def collect(assets, progress=lambda x: None, capture=None, since=None):
+def collect(assets, progress=lambda x: None, capture=None, since=None, *,
+            names=None, include_corpus=True, price_starts=None, pboc_since=None):
     tasks = {
         "Fed 日历": fed_events,
         "国家统计局日历": nbs_events,
         "BEA 日历": bea_events,
         "BLS 日历": bls_events,
-        "央行公告": pboc_events,
+        "央行公告": lambda: pboc_events(pboc_since),
         "H.10 汇率": fx_data,
     }
-    for api in ["npr", "news", "major_news"]:
+    for api in (["npr", "news", "major_news"] if include_corpus else []):
         tasks["Tushare " + api] = lambda a=api: corpus_range(a, since, now()) if since else corpus_events(a)
     for a in assets:
-        tasks["行情 " + a["id"]] = lambda asset=a: market_data(asset)
+        tasks["行情 " + a["id"]] = lambda asset=a: market_data(asset, (price_starts or {}).get(asset["id"]))
+    if names is not None:
+        tasks = {k: v for k, v in tasks.items() if k in names}
     events = []
     prices = []
     fx = None
     statuses = []
     def run_task(name, function):
         _CAPTURE.capture, _CAPTURE.source = capture, name
+        _CAPTURE.last_raw_response_id = None
+        _CAPTURE.pending_close = None
         try:
-            return function()
+            return function(), _CAPTURE.pending_close
         finally:
             _CAPTURE.capture = None
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
@@ -902,7 +1033,7 @@ def collect(assets, progress=lambda x: None, capture=None, since=None):
         for future in concurrent.futures.as_completed(futures):
             name = futures[future]
             try:
-                result = future.result()
+                result, pending = future.result()
                 if name == "H.10 汇率":
                     fx = result
                     count = len(result["series"])
@@ -917,7 +1048,12 @@ def collect(assets, progress=lambda x: None, capture=None, since=None):
                         "name": name,
                         "status": "ok" if count else "empty",
                         "count": count,
+                        "latest": (result["series"][-1]["date"] if name == "H.10 汇率"
+                                   else max((row.get("date") or "" for row in result), default=None)),
                         "checked_at": now(),
+                        "pending_close": pending,
+                        "alternate": "纽约联储经济日历" if name == "BLS 日历" and result and
+                                     result[0]["source_name"] == "纽约联储经济日历" else None,
                         "detail": (
                             (
                                 "使用 "

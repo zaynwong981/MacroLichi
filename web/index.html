@@ -7,14 +7,24 @@
     <meta name="page-type" content="software" />
     <meta name="site-kind" content="software" />
     <meta name="description" content="荔观 MacroLichi：从关注资产出发，阅读宏观事件、核对来源与传导路径，保存个人研究快照。" />
-    <title>荔观 MacroLichi · 宏观事件日历</title>
-    <link rel="icon" type="image/png" href="/logo-ui.png?v=20261121" />
+    <title>荔观 MacroLichi · 研究工作台</title>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/investment.css" />
+    <link rel="stylesheet" href="/guide.css" />
+    <link rel="stylesheet" href="/article.css" />
+    <script src="/article.js" defer></script>
     <script src="/display.js" defer></script>
     <script src="/ui.js" defer></script>
     <script src="/catalog.js" defer></script>
     <script src="/housing.js" defer></script>
     <script src="/request.js" defer></script>
+    <script src="/reader.js" defer></script>
+    <script src="/guide.js" defer></script>
+    <script src="/investment.js" defer></script>
+    <link rel="stylesheet" href="/workbench.css" />
+    <link rel="stylesheet" href="/local-portraits.css" />
+    <script src="/briefing.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -22,44 +32,32 @@
     <div class="shell">
       <aside class="sidebar">
         <a class="brand" href="/" aria-label="荔观 MacroLichi 首页"
-          ><img src="/logo-ui.png?v=20261121" alt="" width="40" height="40" /><span
+          ><img src="/mark.svg" alt="" width="40" height="40" /><span
             ><b class="brand-cn">荔观</b><small class="brand-en">MacroLichi</small></span
           ></a
         >
         <nav aria-label="主导航">
-          <button class="nav active" data-view="report" aria-label="事件日历">
-            <span>事件日历</span>
-          </button>
-          <button class="nav" data-view="assets" aria-label="关注资产">
-            <span>关注资产</span>
-          </button>
-          <button class="nav" data-view="housing" aria-label="房产观察"><span>房产观察</span></button>
-          <button class="nav" data-view="history" aria-label="历史与复盘">
-            <span>历史与复盘</span>
-          </button>
-          <button class="nav" data-view="catalog" aria-label="数据启动台">
-            <span>数据启动台</span>
-          </button>
-          <button class="nav" data-view="settings" aria-label="系统设置">
-            <span>系统设置</span>
-          </button>
+          <button class="nav active" data-view="report" aria-label="研究工作台"><span>研究工作台</span></button>
+          <button class="nav" data-view="assets" aria-label="我的资产"><span>我的资产</span></button>
+          <button class="nav" data-view="history" aria-label="历史与复盘"><span>历史与复盘</span></button>
         </nav>
+        <button class="nav sidebar-settings" data-view="settings" aria-label="设置与数据"><span>设置与数据</span></button>
         <div class="sidebar-bottom">个人研究空间</div>
       </aside>
       <div class="workspace">
         <header class="topbar">
           <span
-            >研究工作台 <span class="slash">/</span>
-            <strong id="breadcrumb">事件日历</strong></span
+            >荔观 <span class="slash">/</span>
+            <strong id="breadcrumb">研究工作台</strong></span
           >
           <div class="actions">
             <span class="localbadge">北京时间 (GMT+8)</span
-            ><button data-action="help">使用说明手册</button>
+            ><a class="guide-entry" href="/guide.html#start" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C8 3 5 4 2 5v14c3-1 6-2 10 1 4-3 7-2 10-1V5c-3-1-6-2-10 1ZM12 6v14"/></svg>操作指南</a>
           </div>
         </header>
         <main id="main" tabindex="-1"><p>正在读取本地报告…</p></main>
         <footer>
-          <span id="app-version">荔观 MacroLichi · v0.6.2</span
+          <span id="app-version">荔观 MacroLichi · v0.10.0</span
           ><span
             >AI
             生成内容可能存在错误，仅供个人研究参考，不构成投资建议。市场变化不代表单一事件的因果结果。</span
@@ -71,17 +69,7 @@
     <dialog id="detail" aria-labelledby="detail-title">
       <div id="detail-body"></div>
     </dialog>
-    <dialog id="help" aria-labelledby="help-title">
-      <div class="dialoghead">
-        <h2 id="help-title">使用说明手册</h2>
-        <button data-action="close-help" aria-label="关闭使用说明">关闭</button>
-      </div>
-      <div class="dialogcontent">
-        <ol class="quickstart"><li><strong>选组合：</strong>进入「关注资产」，按市场选择或逐只勾选，点击「保存组合」后首页按本地资料重算观察框架。</li><li><strong>读事件：</strong>切换日／周／月，点日期查看事件；「本期重点解读」可展开全部，详情中核对来源、时间与相反条件。</li><li><strong>更新解读：</strong>「更新本期周报」联网采集并调用 DeepSeek；处理中可继续阅读，失败时保留旧报告。</li><li><strong>回看依据：</strong>「历史与复盘」打开组合快照；「数据启动台」查本地来源与覆盖，报告可导出 Markdown。</li></ol>
-        <p class="muted">报告截止、数据观测日和采集时间不同；资讯发布不等于官方指标公布。日历覆盖有限，关联是研究假设。</p>
-        <p class="muted">持仓金额与权重只留在本机；模型会收到证券资料和事件摘要。暂无自动日更。</p>
-      </div>
-    </dialog>
+    <dialog id="period-detail" class="has-investment" aria-labelledby="period-title"></dialog>
     <dialog id="glossary-dialog" aria-labelledby="glossary-title">
       <div class="dialoghead">
         <h2 id="glossary-title">术语解释</h2>

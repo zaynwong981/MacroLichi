@@ -1,12 +1,35 @@
-# 参与改进
+# 参与荔观
 
-MacroLichi 当前是本地单用户研究 Demo，正在为后续公开做准备。优先解决明确的使用问题，保持事实、研究假设和数据缺口可辨认。
+先用[离线演示](README.md#快速启动)复现。反馈时说明版本、浏览器、研究对象、日期、操作和期望结果。请使用合成数据，避免上传真实证券清单、房贷、文章正文、接口响应、模型原始文本或日志。安全问题见 [SECURITY.md](SECURITY.md)。
 
-1. 用 [产品反馈表](docs/verification_demand/产品优化反馈模板.md) 或 GitHub Issue 记录任务、步骤、实际／期望行为。每个问题独立编号。
-2. 从当前主分支建立功能分支；先写复现，采用能够解决问题的最小改动。数据或产品口径变更写入 PRD 附录和验收合同。
-3. 安装 README 所列依赖，运行 `scripts/check.sh`。浏览器测试使用独立工作区：`.venv/bin/python server.py --port 8766 --workspace /tmp/macrolichi-test`；使用合成数据，不编辑个人主库。
-4. PR 描述具体问题、最终行为、验证及限制。界面改动附合成截图；新增来源需有许可、时间／单位／修订／血缘核验和降级方式。
+## 本机回归
 
-不要提交 `.env*`（空值 `.env.example` 除外）、`data/`、个人持仓、付费语料或真实 API 响应。不要在测试中默认调用收费模型。历史报告保持不可覆盖，A/H/ADR 发行人合并与可得时间边界不得静默改变。
+安装项目依赖后，用 Node.js 22 或更高版本运行前端测试。macOS / Linux 在 Git 工作区根目录执行 `scripts/check.sh`。其他环境可分别运行以下命令，确保 `python` 指向已安装依赖的解释器。
 
-参考项目仅用于研究和呈现学习；复制第三方代码前必须核对其许可证并记录来源。当前仓库没有授予开源许可证，公开前应先完成 [发布准备](docs/product/公开发布准备.md)。
+```sh
+python -m unittest discover -s tests -v
+node --test tests/*.cjs
+python scripts/check_repository.py
+git diff --check HEAD
+```
+
+排序规则改动时运行 `python scripts/ranking_examples.py --write`，同时检查 [算法文档](docs/资讯推荐算法.md) 与指南中的例题。数据库变更应保留旧快照和当时的证据，新增测试覆盖缺字段、延迟到达、重复记录与失败分支。
+
+## 浏览器验证
+
+可选测试需要 Node 版 Playwright 及 Chromium。下面的安装会下载开发依赖和浏览器。测试使用临时 SQLite 库、本机端口和模拟接口，无需付费服务。
+
+```sh
+npm install --no-save --package-lock=false playwright
+npx playwright install chromium
+python tests/browser/run_demo.py
+python tests/browser/run_reader.py
+```
+
+测试覆盖三种桌面宽度、资产选择、住宅图表、双标签页更新、旧报告阅读、周期研究、复盘、离线操作指南和排序算例。若已配置 Chromium，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向本机可执行文件。页面改动还需手动检查桌面排版、键盘操作、空状态和中文长标题。
+
+## 提交前
+
+- 只暂存本次修改并查看 `git diff --cached`。仓库检查脚本仅做基础扫描，需人工复核截图、二进制和资料授权。
+- 将新增依赖和第三方材料的来源、许可与用途写入[第三方说明](THIRD_PARTY_NOTICES.md)。
+- 在 PR 说明受影响的页面、测试结果、行为变化和已知限制。贡献代码按仓库的 [MIT 许可](LICENSE) 提交。

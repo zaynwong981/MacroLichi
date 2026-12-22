@@ -43,6 +43,32 @@ class HousingCollectorTests(unittest.TestCase):
         self.assertEqual(len(result['errors']),3)
         self.assertEqual(housing.documents(self.store),[])
 
+    def test_lpr_release_day_is_available_once_seen_without_rewriting_history(self):
+        def collect_rates(at, five='4.10'):
+            raw = json.dumps({'head': {'rep_code':'200'}, 'records': [
+                {'showDateCN':'2026-10-21','1Y':'9','5Y':'9'},
+                {'showDateCN':'2026-10-19','1Y':'3.6','5Y':five},
+                {'showDateCN':'2026-09-21','1Y':'3.6','5Y':'4.25'}]})
+            with patch('macro.core.now', return_value=at), patch('macro.sources.request',
+                    side_effect=[raw, sources.SourceError('skip'), sources.SourceError('skip')]):
+                result = collect_documents(self.store)
+            self.assertEqual(result['documents_accepted'], 2)
+            self.assertFalse(any(e['source']=='lpr' for e in result['errors']))
+            return housing.documents(self.store, at)
+
+        first = collect_rates('2026-10-19T01:05:00+00:00')
+        self.assertEqual([d['date'] for d in first], ['2026-10-19', '2026-09-21'])
+        self.assertEqual(first[0]['published_at'], '2026-10-19T09:05:00+08:00')
+        self.assertEqual(first[0]['time_basis'], 'first_observation')
+        self.assertFalse(housing.documents(self.store, '2026-10-19T09:04:59+08:00'))
+        self.assertEqual(first, collect_rates('2026-10-19T05:30:00+00:00'))
+        self.assertEqual(first, collect_rates('2026-10-20T00:00:00+00:00'))
+        newer = collect_rates('2026-10-20T01:00:00+00:00', '4.05')
+        self.assertEqual(newer[0]['rates']['5y'], 4.05)
+        self.assertEqual(first, housing.documents(self.store, '2026-10-19T12:00:00+08:00'))
+        with self.store.connect() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM housing_documents').fetchone()[0], 3)
+
     def test_repeated_offline_stops_after_three_without_losing_baseline(self):
         manifest={f'2020-{i:02d}':URL for i in range(1,13)}
         with patch('macro.housing_collect.discover',return_value=manifest),patch('macro.sources.request',side_effect=sources.SourceError('offline')) as request:

@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 
-PROVIDERS = {"deepseek": "DEEPSEEK_API_KEY"}
+PROVIDERS = {"openai": "OPENAI_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
 DESTINATION = Path(__file__).resolve().parents[1] / ".env.local"
 
 
@@ -62,7 +62,7 @@ def main():
         description="隐藏输入并保存项目模型密钥，不调用接口。"
     )
     parser.add_argument(
-        "--provider", choices=list(PROVIDERS), default="deepseek", help="配置 DeepSeek 密钥（唯一模型服务）。"
+        "--provider", choices=list(PROVIDERS), default="openai", help="选择要配置的模型服务。"
     )
     parser.add_argument(
         "--check", action="store_true", help="仅显示本地是否已配置，不显示密钥。"
@@ -74,12 +74,12 @@ def main():
             print(
                 name
                 + "："
-                + ("本地已配置" if configured(lines, name) else "本地未配置")
+                + ("本地已配置" if os.environ.get(name) or configured(lines, name) else "本地未配置")
             )
         print("以上仅检查本地配置存在性，不代表接口权限或余额有效。")
         return 0
     if not sys.stdin.isatty():
-        print("请在 Mac 终端中运行，以便隐藏密钥输入。")
+        print("请在交互式终端中运行，以便隐藏密钥输入。")
         return 1
     print("保存位置：" + str(DESTINATION))
     print("直接回车跳过该项，保留已有值；不会显示密钥，也不会调用接口。")
@@ -92,7 +92,7 @@ def main():
     save_keys(DESTINATION, updates)
     if updates:
         print("已保存：" + "、".join(updates))
-        print("文件仅当前用户可读写；其他配置已保留。")
+        print("其他配置已保留。请确保只有本人可读取该文件。")
     else:
         print("没有更改任何配置。")
     return 0

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <title>荔观 MacroLichi</title>
+  <defs>
+    <linearGradient id="rind" x1="28" y1="30" x2="90" y2="106" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e84b5f"/><stop offset=".48" stop-color="#bf244c"/><stop offset="1" stop-color="#831638"/>
+    </linearGradient>
+    <linearGradient id="orbit" x1="2" y1="71" x2="126" y2="71" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8e1c40"/><stop offset=".58" stop-color="#b01e43"/><stop offset="1" stop-color="#e04458"/>
+    </linearGradient>
+    <linearGradient id="stem" x1="63" y1="22" x2="78" y2="10" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#753a28"/><stop offset="1" stop-color="#ab6134"/>
+    </linearGradient>
+  </defs>
+  <!-- The back and front arcs use the same orbital plane. -->
+  <g transform="rotate(-24 64 68)">
+    <path d="M2 68C2 60 15 54 40 51V55C22 57 8 62 8 68Z M115 56C122 59 126 63 126 68H120Q120 63 114 61Z" fill="url(#orbit)"/>
+  </g>
+  <path fill="url(#stem)" d="M59 29Q61 14 75 3L82 10Q73 18 69 29Z"/>
+  <path fill="#a62c46" d="M59 21C48 22 39 19 33 9C45 6 55 11 59 21Z"/>
+  <path fill="url(#rind)" stroke="#fff" stroke-width="2.4" d="M64 24C73 22 79 26 82 28C91 29 94 36 97 40C104 45 105 54 105 58C110 67 106 76 104 80C104 88 98 95 92 98C89 105 80 108 74 109Q64 114 54 109C47 109 39 104 36 99C29 95 24 88 24 81C19 74 19 62 23 56Q23 45 31 39C34 32 41 28 47 28Q54 22 64 24Z"/>
+  <path d="M38 89 58 55 72 61 86 42" stroke="white" stroke-width="8" stroke-linejoin="round"/>
+  <circle cx="86" cy="42" r="6.2" fill="#fff"/>
+
+  <g transform="rotate(-24 64 68)">
+    <path d="M18 80C40 88 88 88 110 80" stroke="white" stroke-width="21"/>
+    <path d="M2 67.6C2 83 32 93 64 93S126 83 126 67.6H120C120 75 94 82 64 82S8 75 8 68Z" fill="url(#orbit)"/>
+    <circle cx="115" cy="57" r="8.8" fill="#fff"/>
+    <circle cx="115" cy="57" r="6.5" fill="#c9264a"/>
+  </g>
+</svg>

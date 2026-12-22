@@ -1,26 +1,27 @@
 """Read-only browser of the local data baseline; never invokes providers or LLMs."""
 import json
-import sqlite3
 from contextlib import contextmanager
-from . import core
+from . import core, reading
 
 MODELS = {
     'events': '''SELECT event_id AS id, event_date AS date, source_name AS source,
         title, country, kind, known_at, quote_clean, calendar_summary, quality_status,
-        flags, source_url, cleaner_version FROM (
-          SELECT *, ROW_NUMBER() OVER (PARTITION BY event_id ORDER BY julianday(known_at) DESC,
+        flags, source_url, cleaner_version FROM event_records
+        WHERE rowid IN (SELECT rid FROM (
+          SELECT rowid AS rid, ROW_NUMBER() OVER (PARTITION BY event_id ORDER BY julianday(known_at) DESC,
             cleaner_version DESC,event_version DESC) AS rank FROM event_records
-        ) WHERE rank=1''',
+        ) WHERE rank=1)''',
     'prices': '''SELECT asset_id AS id, date,
         coalesce(json_extract(body,'$.source_name'),'未标注来源') AS source,
         json_extract(body,'$.close') AS value,
         json_extract(body,'$.currency') AS currency,
         json_extract(body,'$.adjustment') AS adjustment,
         json_extract(body,'$.available_at') AS known_at,
-        json_extract(body,'$.source_url') AS source_url FROM (
-          SELECT *, ROW_NUMBER() OVER (PARTITION BY asset_id,date ORDER BY
+        json_extract(body,'$.source_url') AS source_url FROM prices
+        WHERE rowid IN (SELECT rid FROM (
+          SELECT rowid AS rid, ROW_NUMBER() OVER (PARTITION BY asset_id,date ORDER BY
             julianday(json_extract(body,'$.available_at')) DESC,rowid DESC) AS rank FROM prices
-        ) WHERE rank=1''',
+        ) WHERE rank=1)''',
     'fx': '''SELECT pair AS id,date,'Federal Reserve H.10' AS source,value,
         available_at AS known_at,source_url FROM (
           SELECT *,ROW_NUMBER() OVER (PARTITION BY pair,date ORDER BY julianday(available_at) DESC,version DESC) AS rank
@@ -31,9 +32,12 @@ MODELS = {
 
 @contextmanager
 def connect(store):
-    c = sqlite3.connect(store.path.resolve().as_uri() + '?mode=ro', uri=True, timeout=15)
-    c.row_factory = sqlite3.Row
+    # macOS SQLite can return SQLITE_IOERR_LOCK if a read-only file descriptor
+    # owns a shared lock and another thread opens the same database for writing.
+    # Match Store's open mode and enforce read-only SQL on this connection.
+    c = store.connect()
     try:
+        c.execute('PRAGMA query_only=ON')
         c.execute('BEGIN')
         yield c
     finally:
@@ -54,7 +58,7 @@ def overview(store):
         housing=dict(c.execute('SELECT count(DISTINCT month) months,min(month) first,max(month) last FROM housing_releases').fetchone())
         housing['facts']=c.execute('SELECT count(*) FROM housing_facts').fetchone()[0]
         housing['documents']=c.execute('SELECT count(DISTINCT id) FROM housing_documents').fetchone()[0]
-    return {'counts':counts,'sources':sources,'latest_collection':latest,'read_at':core.now(),'event_versions':versions,'quality':quality,'housing':housing}
+    return {'counts':counts,'sources':sources,'corpus':reading.inventory(store.path.parent),'checks':store.get('source_status', []),'latest_collection':latest,'read_at':core.now(),'event_versions':versions,'quality':quality,'housing':housing}
 
 
 def records(store, kind='events', source='', query='', page=1):

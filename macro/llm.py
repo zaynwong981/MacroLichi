@@ -6,22 +6,29 @@ import concurrent.futures
 from .core import RULE_VERSION
 from .sources import request, secret, SourceError
 
-MODEL = "deepseek-flash"
-DEFAULT_PROVIDER = "deepseek"
+MODEL = "gpt-6.3-astra"
+DEFAULT_PROVIDER = "openai"
 PRICING_CHECKED = "2026-10-19"
 PRICING_URL = "https://api-docs.deepseek.com/quick_start/pricing"
 
-# DeepSeek 是当前唯一模型服务；保留服务标识用于报告溯源。
 PROVIDERS = {
+    "openai": {
+        "label": "OpenAI",
+        "url": "https://api.openai.com/v1/responses",
+        "model": MODEL,
+        "key": "OPENAI_API_KEY",
+        "payload_extra": {"max_output_tokens": 6000, "store": False, "reasoning": {"effort": "low"}},
+        "setup_hint": "请在启动服务的环境中设置 OPENAI_API_KEY",
+        "pricing_note": "记录实际 token 用量，费用以 OpenAI 账单为准",
+    },
     "deepseek": {
         "label": "DeepSeek",
         "url": "https://api.deepseek.com/chat/completions",
-        "model": MODEL,
+        "model": "deepseek-flash",
         "key": "DEEPSEEK_API_KEY",
-        "payload_extra": {"thinking": {"type": "disabled"}},
+        "payload_extra": {"thinking": {"type": "disabled"}, "max_tokens": 4000, "temperature": 0.1},
         "setup_hint": "可运行 scripts/configure_llm.py --provider deepseek",
         "pricing_note": "高峰价且输入全为缓存未命中的费用上限估算；实际账单可能更低，报价可能变化",
-        "json_mode": True,
     },
 }
 
@@ -31,6 +38,62 @@ def provider_config(name):
     if not config:
         raise SourceError("未知模型服务：" + str(name))
     return config
+
+
+def complete(provider, key, messages, *, limit=None, schema=None, search=False, timeout=55):
+    """Return final text, citation metadata and usage only. Never retain reasoning or prompts."""
+    config = provider_config(provider)
+    payload = {"model": config["model"], **config["payload_extra"]}
+    if provider == "openai":
+        payload["input"] = messages
+        if limit:
+            payload["max_output_tokens"] = limit
+        if search:
+            payload.update(tools=[{"type": "web_search", "search_context_size": "low"}],
+                           tool_choice="required", max_tool_calls=1)
+        else:
+            fmt = ({"type": "json_schema", "name": "event_review", "strict": True,
+                    "schema": schema} if schema else {"type": "json_object"})
+            payload["text"] = {"format": fmt}
+    else:
+        if search:
+            raise SourceError("当前服务未启用网页检索")
+        payload.update(messages=messages, response_format={"type": "json_object"})
+        if limit:
+            payload["max_tokens"] = limit
+    try:
+        raw = json.loads(request(config["url"], payload, headers={"Authorization": "Bearer " + key},
+                                 timeout=timeout))
+        used = raw.get("usage") or {}
+        annotations, searched = [], False
+        if provider == "openai":
+            if raw.get("status") != "completed":
+                raise ValueError("模型未完成输出")
+            items = raw["output"]
+            searched = any(i.get("type") == "web_search_call" and i.get("status") == "completed" for i in items)
+            parts = [p for i in items if i.get("type") == "message" and i.get("role") == "assistant"
+                     for p in i.get("content", [])]
+            if not parts or any(p.get("type") != "output_text" for p in parts):
+                raise ValueError("未收到有效正文")
+            content = "".join(p["text"] for p in parts)
+            if search and searched:
+                annotations = [a for p in parts for a in p.get("annotations", [])
+                               if a.get("type") == "url_citation"]
+            used = dict(prompt_tokens=used.get("input_tokens", 0),
+                        completion_tokens=used.get("output_tokens", 0),
+                        total_tokens=used.get("total_tokens", 0))
+        else:
+            choice = raw["choices"][0]
+            if choice.get("finish_reason") != "stop":
+                raise ValueError("模型未完成输出")
+            content = choice["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("未收到有效正文")
+        usage = {k: int(used.get(k, 0)) for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
+        return dict(content=content, annotations=annotations, searched=searched,
+                    model=raw.get("model"), usage=usage)
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError):
+        raise SourceError(config["label"] + " 返回内容不完整或格式不符") from None
 
 
 def parse_content(content):
@@ -63,7 +126,7 @@ SYSTEM = """你为个人研究工具解释宏观事件与关注资产的条件�
 没有一致预期快照时不能作超预期结论；可以说明无法判断。事实状态冲突时不能给方向判断。
 每个事件输出摘要、主要路径、相反条件、可以完成的观察任务。表达必须是条件性的、明确与具体资产关联。
 格式：{"analyses":[{"event_id":"输入ID","summary":"不超过八十字的简短中文条件解读，突出核心传导与条件，不逐个罗列证券名","paths":[{"asset_ids":["输入资产ID"],"mechanism":"若某条件成立，通过某变量影响经营或估值","counter":"可能抵消或证伪的条件"}],"watch":["检查什么、从哪里查、何时/什么条件下回看"],"evidence_ids":["本事件ID"]}]}。
-每个输入事件各一项，路径和观察任务各一至三条。除event_id、asset_ids、evidence_ids外，不得输出输入ID或证券代码；允许专业术语缩写。"""
+每个输入事件各一项。没有匹配证券时，从一般读者角度解读，paths 必须为空。其余事件给一至三条路径。每项给一至三条观察任务。除event_id、asset_ids、evidence_ids外，不得输出输入ID或证券代码；允许专业术语缩写。"""
 
 
 def validate(output, events):
@@ -87,7 +150,7 @@ def validate(output, events):
                 + " / 长度 "
                 + str(len(a.get("summary", "")))
             )
-        if not isinstance(a.get("paths"), list) or not 1 <= len(a["paths"]) <= 3:
+        if not isinstance(a.get("paths"), list) or not ((1 <= len(a["paths"]) <= 3) if allowed else not a["paths"]):
             raise ValueError("模型缺少影响路径")
         if (
             not isinstance(a.get("watch"), list)
@@ -171,8 +234,12 @@ def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
         }
         for e in events
     ]
-    for e in inputs:
-        e["quote"] = e["quote"][:1600]
+    for e, original in zip(inputs, events):
+        if original.get("corpus"):
+            from .investment_evidence import event_material
+            e["quote"] = event_material(original, {"id": ""})["excerpt"]
+        else:
+            e["quote"] = e["quote"][:1600]
         e['matches'] = [{k:a.get(k) for k in ['id','name','issuer','factors','confirmed']} for a in e['matches']]
     messages = [
         {"role": "system", "content": SYSTEM},
@@ -191,40 +258,11 @@ def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
                     + "。请重新输出完整JSON，尤其避免阿拉伯数字和超预期、确定性判断。",
                 }
             )
-        payload = {
-            "model": config["model"],
-            "messages": messages,
-            "max_tokens": 4000,
-            "temperature": 0.1,
-            **config["payload_extra"],
-        }
-        if config["json_mode"]:
-            payload["response_format"] = {"type": "json_object"}
-        raw = json.loads(
-            request(
-                config["url"],
-                payload,
-                headers={"Authorization": "Bearer " + key},
-                timeout=55,
-            )
-        )
-        from pathlib import Path
-
-        diagnostic = (
-            Path(__file__).resolve().parents[1]
-            / "data"
-            / f"llm-batch-{batch_index}.json"
-        )
-        if diagnostic.parent.exists():
-            diagnostic.write_text(json.dumps(raw, ensure_ascii=False))
+        raw = complete(provider, key, messages)
         for k in usage:
             usage[k] += int((raw.get("usage") or {}).get(k, 0))
         try:
-            if raw["choices"][0].get("finish_reason") != "stop":
-                raise ValueError("输出被截断或未完整结束")
-            result = validate(
-                parse_content(raw["choices"][0]["message"]["content"]), events
-            )
+            result = validate(parse_content(raw["content"]), events)
             restored = {}
             for alias, a in result.items():
                 a["event_id"] = event_ids[alias]
@@ -241,8 +279,8 @@ def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
                 "attempts": attempt + 1,
                 "cost_estimate": cost_bound(usage, raw.get("model")),
                 "cost_currency": "USD",
-                "pricing_source": PRICING_URL,
-                "pricing_checked": PRICING_CHECKED,
+                "pricing_source": PRICING_URL if provider == "deepseek" else "https://openai.com/api/pricing/",
+                "pricing_checked": PRICING_CHECKED if provider == "deepseek" else None,
                 "cost_note": config["pricing_note"],
                 "rule_version": RULE_VERSION,
             }
@@ -265,7 +303,7 @@ def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
         "attempts": 2,
         "cost_estimate": cost_bound(usage, raw.get("model")),
         "cost_currency": "USD",
-        "pricing_source": PRICING_URL,
+        "pricing_source": PRICING_URL if provider == "deepseek" else "https://openai.com/api/pricing/",
         "cost_note": config["pricing_note"],
     }
     raise exc
@@ -335,8 +373,8 @@ def generate(events, provider=DEFAULT_PROVIDER):
         "duration_seconds": round(time.monotonic() - start, 2),
         "cost_estimate": cost_bound(usage, model) if len(runs) == len(groups) else None,
         "cost_currency": "USD",
-        "pricing_source": PRICING_URL,
-        "pricing_checked": PRICING_CHECKED,
+        "pricing_source": PRICING_URL if provider == "deepseek" else "https://openai.com/api/pricing/",
+        "pricing_checked": PRICING_CHECKED if provider == "deepseek" else None,
         "cost_note": config["pricing_note"],
         "rule_version": RULE_VERSION,
         "warnings": warnings,

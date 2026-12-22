@@ -5,34 +5,55 @@ import json
 import threading
 import time
 from datetime import datetime, timedelta
-from . import core, llm, sources, governance, portfolio, housing
+from . import core, demo, llm, sources, governance, portfolio, housing, feed, housing_archive, housing_prices, reading, refresh
 from .sample import SEED
 from .store import Store
+from .investment import Desk
 
 
 class Service:
     def __init__(self, root):
         self.store = Store(root)
+        self.investment = Desk(self)
         # Migrate only current preferences; historical reports retain their provenance.
         settings = self.settings()
         if self.store.get("settings") != settings:
             self.store.put("settings", settings)
+        if not self.store.get("provider_choice_v070"):
+            self.store.put("provider_choice_v070", True)
         self.lock = threading.Lock()
+        self.job_lock = threading.Lock()
         self.job = {"status": "idle", "message": ""}
         if self.store.get("profile") is None:
-            self.store.put("profile", portfolio.baseline())
+            self.store.put("profile", dict(portfolio.baseline(), selection_mode="general"))
         if not self.store.event_count():
-            self.store.upsert_events([core.sanitize_event(e) for e in SEED])
-        if not self.store.report():
-            self.build("2026-09-09T12:01:00+08:00", False, True)
+            self.store.upsert_events(governance.normalize_events(self.store, SEED))
+        elif self.store.get("demo_mode"):
+            # Older offline workspaces saved events without a catalog index.
+            with self.store.connect() as db:
+                rows = db.execute("SELECT body FROM events WHERE id LIKE 'synthetic-%' "
+                                  "AND id NOT IN (SELECT event_id FROM event_records)").fetchall()
+            if rows:
+                import json
+                governance.normalize_events(self.store, [json.loads(r["body"]) for r in rows])
+        current = self.store.report()
+        if not current:
+            self.build(demo.CUTOFF, False, True)
+
+        elif current.get("rule_version") != core.RULE_VERSION:
+            self.build(current["cutoff"], False, "历史" in current["mode"])
 
     @staticmethod
     def display_report(report):
         if not report:
             return report
-        return {**report, "events": [governance.display_event(e) for e in report["events"]]}
+        events = [governance.display_event(e) for e in report["events"] if not governance.is_excluded(e)]
+        if len(events) == len(report["events"]):
+            feed.explain_order(events)
+        return {**report, "events": events}
 
     def state(self):
+        demo_mode = self.store.get("demo_mode")
         return {
             "profile": self.store.get("profile"),
             "report": self.display_report(self.store.report()),
@@ -42,173 +63,51 @@ class Service:
             "sources": self.store.get("source_status", []),
             "fx": self.store.get("fx"),
             "credentials": {
-                "deepseek": bool(sources.secret("DEEPSEEK_API_KEY")),
-                "tushare": bool(sources.secret("TUSHARE_TOKEN")),
+                "openai": not demo_mode and bool(sources.secret("OPENAI_API_KEY")),
+                "deepseek": not demo_mode and bool(sources.secret("DEEPSEEK_API_KEY")),
+                "tushare": not demo_mode and bool(sources.secret("TUSHARE_TOKEN")),
             },
             "job": dict(self.job),
+            "auto_refresh": self.store.get("auto_refresh", True) and not bool(demo_mode),
             "version": core.VERSION,
-            "demo_mode": self.store.get('demo_mode'),
+            "demo_mode": demo_mode,
             "settings": self.settings(),
+            "china_listings": sorted(portfolio.CHINA_LISTINGS),
+            "models": {name: c["model"] for name, c in llm.PROVIDERS.items()},
             "event_version_count": self.store.event_count(),
         }
 
     def remember_snapshot(self, key, value, when):
-        history = self.store.get(key + "_history", [])
-        old = self.store.get(key)
-        if not history and old:
-            previous = (
-                max(x["checked_at"] for x in old)
-                if key == "source_status"
-                else old["fetched_at"]
-            )
-            history.append({"at": previous, "value": old})
-        history.append({"at": when, "value": value})
-        self.store.put(key + "_history", history[-180:])
-        self.store.put(key, value)
+        self.store.record_observation(key, value, when)
 
     def asof_snapshot(self, key, cutoff, default=None):
-        history = [
-            x
-            for x in self.store.get(key + "_history", [])
-            if core.dt(x["at"]) <= cutoff
-        ]
-        if history:
-            return max(history, key=lambda x: core.dt(x["at"]))["value"]
-        return self.store.get(key, default)
+        return self.store.observation_at(key, cutoff, default)
 
     def settings(self):
         """Normalize legacy model selections without changing reading preferences."""
-        return {
-            "calendar_view": "week",
-            "glossary": True,
-            **(self.store.get("settings") or {}),
-            "llm_provider": llm.DEFAULT_PROVIDER,
-        }
+        saved = self.store.get("settings") or {}
+        provider = saved.get("llm_provider") if self.store.get("provider_choice_v070") else None
+        return {"calendar_view": saved.get("calendar_view", "week"), "glossary": saved.get("glossary", True),
+                "llm_provider": provider if provider in llm.PROVIDERS else llm.DEFAULT_PROVIDER}
 
     def llm_provider(self):
-        """当前唯一模型服务为 DeepSeek。"""
-        return llm.DEFAULT_PROVIDER
+        return self.settings()["llm_provider"]
 
-    def build(self, cutoff, use_llm=True, replay=False, profile=None, persist=True, housing_profile=None):
+    def build(self, cutoff, use_llm=True, replay=False, profile=None, persist=True, housing_profile=None, provider=None):
         cutoff = core.dt(cutoff)
         profile = portfolio.effective(profile if profile is not None else self.store.get("profile"))
-        assets = profile["assets"]
-        events = []
-        for id, versions in self.store.events().items():
-            usable = sorted(
-                [e for e in versions if core.dt(e["known_at"]) <= cutoff],
-                key=lambda e: core.dt(e["known_at"]),
-            )
-            if not usable:
-                continue
-            facts = [v for v in usable if v.get("actual") is not None]
-            # A later refresh of a schedule must not erase a released value.
-            e = copy.deepcopy((facts or usable)[-1])
-            if governance.is_excluded(e):
-                continue
-            competing = [
-                v
-                for v in usable
-                if v.get("actual") is not None
-                and v.get("reference") == e.get("reference")
-                and v.get("unit") == e.get("unit")
-                and v.get("basis") == e.get("basis")
-                and v.get("actual") != e.get("actual")
-            ]
-            if competing and e.get("actual") is not None:
-                if any(
-                    v["source_url"] != e["source_url"] for v in competing
-                ) and not e.get("revision_confirmed"):
-                    e["status"] = "conflict"
-                    e["fact_status"] = "来源冲突"
-                    e["conflicting_sources"] = [
-                        {
-                            "source_url": v["source_url"],
-                            "source_name": v["source_name"],
-                            "quote": v["quote"],
-                        }
-                        for v in competing
-                    ] + [
-                        {
-                            "source_url": e["source_url"],
-                            "source_name": e["source_name"],
-                            "quote": e["quote"],
-                        }
-                    ]
-                else:
-                    e["fact_status"] = "修订"
-            if not core.in_window(e, cutoff):
-                continue
-            e["quote"] = governance.clean_content(e["quote"])
-            score, matches = core.relevance(e, assets)
-            if not matches:
-                continue
-            ranking = core.priority(e, assets, cutoff)
-            e.update(score=ranking["total"], ranking=ranking, matches=matches, phase=core.phase(e, cutoff))
-            e["related_weight"] = (
-                None
-                if profile.get("weight_scope") == "watchlist" or any(
-                    a.get("weight") is None for a in assets if a["id"] in {m["id"] for m in matches}
-                )
-                else sum(
-                    a.get("weight") or 0
-                    for a in assets
-                    if a["id"] in {m["id"] for m in matches}
-                )
-            )
-            e["evidence_strength"] = (
-                "不足"
-                if not all(a["confirmed"] for a in matches)
-                or e.get("status") == "conflict"
-                else "有限"
-            )
-            e["evidence_reason"] = (
-                "资产标签映射与单一来源机制解释；没有验证过的因果模型或预测胜率"
-            )
-            if e.get("released_at") and core.dt(e["released_at"]) > cutoff:
-                e["actual"] = None
-            e["surprise"] = core.surprise(e.get("actual"), e.get("forecast"), e)
-            e["versions"] = [
-                {
-                    "version": v["version"],
-                    "known_at": v["known_at"],
-                    "quote": v["quote"],
-                    "actual": v.get("actual"),
-                    "forecast": v.get("forecast"),
-                    "fact_status": v.get("fact_status"),
-                    "released_at": v.get("released_at"),
-                }
-                for v in usable
-            ]
-            e["market_responses"] = []
-            for a in matches:
-                response = core.market_response(
-                    self.store.prices(a["id"], cutoff), e, cutoff
-                )
+        unique, candidate_stats = reading.ranked(self.store, profile, cutoff)
+        selected = unique[:10]
+        price_cache = {}
+        for e in selected:
+            if e.get("corpus"):
+                reading.expand(self.store.path.parent, e)
+            for a in e['matches']:
+                if a['id'] not in price_cache:
+                    price_cache[a['id']] = self.store.prices(a['id'], cutoff)
+                response = core.market_response(price_cache[a['id']], e, cutoff)
                 if response:
-                    e["market_responses"].append(dict(response, asset_id=a["id"]))
-            events.append(e)
-        events.sort(
-            key=lambda e: (
-                -e["score"],
-                0 if e["phase"] == "待公布" else 1,
-                e.get("date", ""),
-                e["id"],
-            )
-        )
-        # Collapse similar policy/news themes per day. Keep the strongest source first.
-        unique = []
-        themes = set()
-        for e in events:
-            topic = (
-                (e.get("kind"), e.get("date"), tuple(sorted(e["factors"])))
-                if e.get("kind") in ["news", "policy"]
-                else e["id"]
-            )
-            if topic not in themes:
-                unique.append(e)
-                themes.add(topic)
-        selected = unique[:7]
+                    e['market_responses'].append(dict(response, asset_id=a['id']))
         statuses = [
             s
             for s in self.asof_snapshot("source_status", cutoff, [])
@@ -217,7 +116,7 @@ class Service:
         fx = self.asof_snapshot("fx", cutoff)
         if fx and core.dt(fx["fetched_at"]) > cutoff:
             fx = None
-        provider = self.llm_provider()
+        provider = provider or self.llm_provider()
         housing_snapshot = housing.snapshot(self.store, cutoff.isoformat(), housing_profile)
         key = core.digest(
             {
@@ -228,13 +127,15 @@ class Service:
                 "fx": fx,
                 "responses": [e["market_responses"] for e in selected],
                 "watches": self.store.watches(),
-                "llm": provider if use_llm else False,
+                "llm": (provider, llm.provider_config(provider)["model"]) if use_llm else False,
                 "rules": core.RULE_VERSION,
                 "housing": housing_snapshot,
             }
         )
         prior = self.store.report(key)
         if prior:
+            if persist:
+                self.store.save_report(prior)
             return prior
         analyses = {}
         run = {"provider": None, "cost_estimate": None, "usage": None}
@@ -260,7 +161,7 @@ class Service:
                     "evidence_ids": [e["id"]],
                 }
             else:
-                e["analysis"] = analyses.get(e["id"]) or llm.fallback(e)
+                e["analysis"] = analyses.get(e["id"]) or feed.observation(e)
             e["card_summary"] = core.brief(e["analysis"]["summary"])
             e["analysis_status"] = (
                 "模型草稿，需判断" if e["id"] in analyses else "规则观察框架"
@@ -271,6 +172,13 @@ class Service:
                 "USD/CNH、最新 SLF 和完整事件召回率尚未核验。",
             ]
         )
+        pending = [s for s in statuses if s.get("pending_close")]
+        if pending:
+            warnings.append(f"{len(pending)} 只证券的来源尚未提供最近收盘价，保留有效观测。日期见数据启动台。")
+        if any(s.get("alternate") for s in statuses):
+            warnings.append("BLS 主日历暂不可读，美国就业和 CPI 日程取自纽约联储。仅包含已列明的月份与时刻。")
+        if candidate_stats.get("unavailable"):
+            warnings.append("本次无法读取语料索引：" + "、".join(candidate_stats["unavailable"]))
         if profile.get("example"):
             warnings.append("当前为示例关注组合；宏观暴露标签需你确认。")
         failed = [s["name"] for s in statuses if s["status"] == "error"]
@@ -290,10 +198,11 @@ class Service:
             "profile_version": core.digest(profile),
             "events": selected,
             "candidate_count": len(unique),
+            "reading": candidate_stats,
             "warnings": warnings,
             "sources": statuses,
             "fx": fx,
-            "selection_note": "按组合覆盖、关联广度、影响机制、来源及可跟进状态综合排序；常规逆回购降权；评分不代表价格预测",
+            "selection_note": "按资产关联、重要性、来源、时效和主题排序，合并转载并减少重复话题",
             "run": run,
             "rule_version": core.RULE_VERSION,
             "watches": self.store.watches(),
@@ -304,82 +213,87 @@ class Service:
         return report
 
     def start(self, request):
-        if not self.lock.acquire(blocking=False):
-            raise ValueError("已有更新任务正在运行")
+        """Visible-page checks, explicit refresh and historical replay have distinct effects."""
+        automatic = request.get("automatic") is True
         historical = request.get("cutoff")
-        if historical:
-            try:
-                if core.dt(historical) > core.dt(core.now()):
-                    raise ValueError("不能生成未来时刻的已知事实报告")
-            except Exception:
-                self.lock.release()
-                raise
-        self.job = {
-            "status": "running",
-            "message": "读取已保存的资料" if historical else "连接官方来源与行情",
-            "started_at": core.now(),
-        }
+        if self.store.get("demo_mode") and not historical:
+            return {"status": "idle", "message": "合成演示不连接真实数据源"}
+        if automatic and not self.store.get("auto_refresh", True):
+            return {"status": "idle", "message": ""}
+        if historical and (not isinstance(historical, str) or core.dt(historical) > core.dt(core.now())):
+            raise ValueError("不能生成未来时刻的已知事实报告")
+        if not self.job_lock.acquire(blocking=False):
+            if automatic:
+                return dict(self.job)
+            raise ValueError("已有更新任务正在运行")
+        try:
+            assets = portfolio.selected(self.store.get("profile"))
+            planned = [] if historical else refresh.due(
+                self.store, assets, core.dt(core.now()), force=request.get("force") is True and not automatic)
+            if automatic and not planned:
+                self.job_lock.release()
+                return {"status": "idle", "message": ""}
+            provider = self.llm_provider()
+        except Exception:
+            self.job_lock.release()
+            raise
+        use_llm = not (automatic or historical or self.store.get("demo_mode")) and request.get("use_llm", True) is True
+        kind = "replay" if historical else "automatic" if automatic else "generate" if use_llm else "refresh"
+        self.job = {"status": "running", "kind": kind, "started_at": core.now(),
+                    "message": "读取本地历史资料" if historical else "正在检查资讯和数据" if planned else "正在读取本地资料"}
 
         def worker():
             start = time.monotonic()
             try:
-                if not historical:
-                    capture = governance.Capture(self.store)
-                    events, prices, fx, statuses = sources.collect(
-                        self.store.get("profile")["assets"],
-                        lambda msg: self.job.update(message=msg),
-                        capture=capture,
-                    )
-                    capture.ingest(events, prices, fx, statuses)
-                    previous = {
-                        s["name"]: s for s in self.store.get("source_status", [])
-                    }
-                    for status in statuses:
-                        old = previous.get(status["name"], {})
-                        status["last_success_at"] = (
-                            status["checked_at"]
-                            if status["status"] == "ok"
-                            else old.get("last_success_at")
-                            or (
-                                old.get("checked_at")
-                                if old.get("status") == "ok"
-                                else None
-                            )
-                        )
+                results = []
+                if planned:
+                    statuses, fx, results = refresh.collect(
+                        self.store, assets, planned, lambda msg: self.job.update(message=msg))
                     self.remember_snapshot("source_status", statuses, core.now())
                     if fx:
                         self.remember_snapshot("fx", fx, fx["fetched_at"])
-                self.job.update(
-                    message=llm.PROVIDERS[self.llm_provider()]["label"]
-                    + " 正在分析资产关联与观察条件"
-                )
-                report = self.build(
-                    historical or core.now(),
-                    request.get("use_llm", True),
-                    bool(historical),
-                )
-                self.job.update(
-                    status="done",
-                    message="报告已保存",
-                    report_id=report["id"],
-                    elapsed=round(time.monotonic() - start, 1),
-                )
-            except Exception as e:
-                if "capture" in locals():
-                    capture.fail(type(e).__name__)
-                self.job.update(
-                    status="error",
-                    message=(
-                        str(e)
-                        if isinstance(e, (sources.SourceError, ValueError))
-                        else "更新失败；已有报告仍可使用。" + type(e).__name__
-                    ),
-                )
+                failures = sum(s["status"] == "error" for s in results)
+                added = sum(s["count"] for s in results if s["name"] in refresh.INFORMATION)
+                self.job.update(checked=len(results), errors=failures, added=added)
+                if results and failures == len(results) and not use_llm:
+                    self.job.update(status="error", message="来源暂时不可用，保留上次内容。可到数据启动台查看详情。")
+                    return
+                self.job.update(message=llm.PROVIDERS[provider]["label"] + " 正在生成解读"
+                                if use_llm else "按最新关注组合整理事件")
+                # Reading from slow providers must not lock the user's portfolio editor.
+                with self.lock:
+                    at = historical or (self.store.report()["cutoff"] if self.store.get("demo_mode") else core.now())
+                    report = self.build(at, use_llm, bool(historical or self.store.get("demo_mode")),
+                                        persist=False, provider=provider)
+                    previous = self.store.report()
+                    if not historical and previous and previous["events"] and not report["events"] and failures:
+                        self.job.update(status="error", message="部分来源未更新，暂时保留上次有内容的报告。")
+                        return
+                    if automatic and refresh.unchanged(previous, report, results):
+                        self.job.update(status="done", message="已检查，当前阅读内容没有变化",
+                                        report_id=previous["id"], unchanged=True,
+                                        elapsed=round(time.monotonic() - start, 1))
+                        return
+                    self.store.save_report(report, activate=not historical, automatic=automatic)
+                if historical:
+                    message = "历史回放已保存"
+                elif use_llm:
+                    message = "AI 周报已保存" if report["run"].get("validated_events") else "未取得模型解读，已保存本地分析"
+                else:
+                    message = f"新增 {added} 条资讯，已按组合重排" if added else "已核对最新数据，暂无新增资讯"
+                if failures:
+                    message += f" · {failures} 路未更新"
+                self.job.update(status="done", message=message, report_id=report["id"],
+                                elapsed=round(time.monotonic() - start, 1))
+            except Exception as exc:
+                self.job.update(status="error", message=str(exc) if isinstance(exc, (ValueError, sources.SourceError))
+                                else "更新失败，保留已有内容。" + type(exc).__name__)
             finally:
-                self.lock.release()
+                self.job_lock.release()
 
         threading.Thread(target=worker, daemon=True).start()
-        return self.job
+        return dict(self.job)
+
 
     def import_data(self, body):
         if not self.lock.acquire(blocking=False):
@@ -395,6 +309,8 @@ class Service:
             raise ValueError("仅支持 events 或 prices")
         if not isinstance(rows, list) or not 1 <= len(rows) <= 10000:
             raise ValueError("导入需要 1–10000 条记录")
+        if typ == "events" and any(isinstance(r, dict) and governance.is_excluded(r) for r in rows):
+            raise ValueError("此来源仅可独立归档，不能导入工作台")
         capture = governance.Capture(self.store)
         capture.raw("人工导入", "local://manual-import", None, json.dumps(body, ensure_ascii=False))
         try:
@@ -403,6 +319,8 @@ class Service:
                 if any(core.dt(e["known_at"]) > core.dt(core.now()) for e in validated):
                     raise ValueError("资料可得时间不能在未来")
                 for e in validated:
+                    for field in ("corpus", "repo_changes", "_matches", "_facts", "lpr_check"):
+                        e.pop(field, None)
                     e["imported"] = True
                     e["fact_status"] = "人工导入 · " + e["fact_status"]
             else:
@@ -431,11 +349,14 @@ class Service:
         body = copy.deepcopy(body)
         refresh_report = body.pop('refresh_report', False)
         include_report = body.pop('include_report', False)
-        if not isinstance(body.get('assets'),list) or not body['assets']:
+        if not isinstance(body.get('assets'),list) or (not body['assets'] and body.get('selection_mode') not in ['cash','general']):
             raise ValueError('请保留关注池，至少选择一只证券')
-        # Selection changes never delete the local asset universe.
+        # Only explicit deletions change the universe. Older clients send partial lists.
+        removed = body.pop('removed_ids', [])
+        if not isinstance(removed, list) or any(not isinstance(i, str) for i in removed):
+            raise ValueError('删除证券列表无效')
         incoming = {a.get('id') for a in body['assets'] if isinstance(a,dict)}
-        body['assets'].extend(copy.deepcopy(a) for a in self.store.get('profile')['assets'] if a['id'] not in incoming)
+        body['assets'].extend(copy.deepcopy(a) for a in self.store.get('profile')['assets'] if a['id'] not in incoming and a['id'] not in removed)
         body['horizon'] = portfolio.horizon(body.get('horizon'))
         if body.pop("simplified", False):
             known = {(a["id"], a["market"]): a for a in portfolio.baseline()["assets"]}
@@ -459,7 +380,14 @@ class Service:
                 )
         profile = core.validate_assets(body)
         # Construct first; a failed refresh must leave both saved objects intact.
-        report = self.build(core.now(), use_llm=False, profile=profile, persist=False) if refresh_report else None
+        report = None
+        if refresh_report:
+            current = self.store.report()
+            offline = self.store.get("demo_mode") == demo.MARKER
+            historical = bool(current and "历史" in current["mode"])
+            cutoff = demo.CUTOFF if offline else (current["cutoff"] if historical else core.now())
+            report = self.build(cutoff, use_llm=False, replay=offline or historical,
+                                profile=profile, persist=False)
         self.store.save_profile_report(profile, report)
         if include_report:
             return {"profile": profile, "report": self.display_report(report)}
@@ -469,24 +397,34 @@ class Service:
         if not isinstance(body, dict) or not set(body) <= {
             "calendar_view",
             "glossary",
-            "llm_provider",
+            "llm_provider", "auto_refresh",
         }:
             raise ValueError("设置无效，请选择日、周或月视图")
-        # 兼容只提交阅读偏好的旧客户端，旧模型选择统一迁移。
+        # Older clients may submit reading preferences without the provider.
         merged = self.settings()
         merged.update(body)
-        if merged.get("llm_provider") != llm.DEFAULT_PROVIDER:
-            raise ValueError("当前仅支持 DeepSeek 模型服务")
+        auto = merged.pop("auto_refresh", self.store.get("auto_refresh", True))
+        if type(auto) is not bool:
+            raise ValueError("更新偏好无效")
+        if merged.get("llm_provider") not in llm.PROVIDERS:
+            raise ValueError("请选择 OpenAI 或 DeepSeek 模型服务")
         if (
             merged.get("calendar_view") not in ["day", "week", "month"]
             or type(merged.get("glossary")) is not bool
         ):
             raise ValueError("设置无效，请选择日、周或月视图")
         self.store.put("settings", merged)
+        self.store.put("auto_refresh", auto)
         return merged
 
     def housing_overview(self, city='深圳', market='second', area='all'):
         result=housing.overview(self.store,city,market,area)
+        result['sample_prices'] = housing_prices.history(self.store, city, market) if area == 'all' else []
+        if area == 'all':
+            archive = housing_archive.overview(self.store, city, market)
+            early = [dict(row, community=True, source_url=archive['source_url'], known_at=archive['known_at'])
+                     for row in archive['history'] if row['month'] < '2011-01']
+            result['history'] = early + result['history']
         result['totals']=housing.asset_totals(self.store,financial=portfolio.effective(self.store.get('profile')))
         return result
 
@@ -495,7 +433,9 @@ class Service:
             raise ValueError('已有更新任务，请完成后再保存；房产草稿仍保留')
         try:
             conf=housing.validate_profile(body)
-            report=self.build(core.now(),False,persist=False,housing_profile=conf)
+            offline = self.store.get("demo_mode") == demo.MARKER
+            report = self.build(demo.CUTOFF if offline else core.now(), False,
+                                replay=offline, persist=False, housing_profile=conf)
             history=self.store.get('housing_profile_history',[])
             history.append({'at':core.now(),'value':conf})
             with self.store.connect() as c:
@@ -507,7 +447,13 @@ class Service:
             self.lock.release()
 
     def collect_housing(self, body):
-        if not self.lock.acquire(blocking=False):raise ValueError('已有更新任务正在运行')
+        if self.store.get("demo_mode"):
+            raise ValueError("合成演示不连接真实数据源")
+        if not self.job_lock.acquire(blocking=False):
+            raise ValueError("已有更新任务正在运行")
+        if not self.lock.acquire(blocking=False):
+            self.job_lock.release()
+            raise ValueError("请等待组合保存完成")
         self.job={'status':'running','kind':'housing','message':'连接官方房产来源','started_at':core.now()}
         def worker():
             try:
@@ -518,11 +464,25 @@ class Service:
                 self.job.update(status='done',message=f"房产来源已检查：{len(result.get('missing',[]))} 个缺月，{len(result.get('errors',[]))} 项公报失败，{len(documents_result['errors'])} 项政策/LPR来源未更新；本地周报已保存",report_id=r['id'])
             except Exception as e:
                 self.job.update(status='error',message='房产采集未完成，已有基线保留：'+(str(e) if isinstance(e,(ValueError,sources.SourceError)) else type(e).__name__))
-            finally:self.lock.release()
+            finally:
+                self.lock.release()
+                self.job_lock.release()
         threading.Thread(target=worker,daemon=True).start()
         return dict(self.job)
 
-    def calendar(self, report_id, start, end):
+    def read_event(self, report, event_id, day=""):
+        """Resolve a reader selection inside the saved snapshot, without a free-form URL."""
+        if not isinstance(event_id, str) or not event_id or len(event_id) > 150:
+            raise ValueError("事件参数无效")
+        event = next((e for e in report["events"] if e["id"] == event_id), None)
+        if event and event.get("kind") == "housing":
+            return None  # Only typed calendar facts can establish a housing publication.
+        if event is None and day:
+            entries = self.calendar(report["id"], day, day, only=event_id)["events"]
+            return next((e for e in entries if e["id"] == event_id), None)
+        return event
+
+    def calendar(self, report_id, start, end, *, only=None):
         """Read saved schedules as of this report, including non-featured events.
 
         Navigation never collects new data or invokes a model. Date-only foreign
@@ -541,7 +501,11 @@ class Service:
         featured = {e["id"]: e for e in r["events"]}
         result = []
         bounds = {"first": None, "last": None}
-        for id, versions in self.store.events().items():
+        calendars = self.store.events(cutoff=cutoff, calendar=True, event_id=only)
+        for event_id, e in featured.items():
+            if (not only or only == event_id) and (e.get("kind") == "news" or e.get("corpus")):
+                calendars[event_id] = [e]
+        for id, versions in calendars.items():
             usable = sorted(
                 [e for e in versions if core.dt(e["known_at"]) <= cutoff],
                 key=lambda e: core.dt(e["known_at"]),
@@ -550,7 +514,7 @@ class Service:
                 continue
             facts = [e for e in usable if e.get("actual") is not None]
             e = copy.deepcopy(featured.get(id) or (facts or usable)[-1])
-            if governance.is_excluded(e):
+            if governance.is_excluded(e) or e.get("kind") == "housing":
                 continue
             # Keep raw news as research input, not as a calendar entry. Featured
             # news is still available alongside official schedules and policies.
@@ -623,12 +587,19 @@ class Service:
             result.append(governance.display_event(e))
         # Housing publications have one event per month and never consume the
         # seven equity interpretation slots or include personal loan amounts.
-        if r.get('housing'):
-            for e in housing.calendar_events(self.store,r['cutoff'],r['housing']['profile']['cities']):
-                day=e['calendar_date']
-                bounds['first']=min(bounds['first'] or day,day)
-                bounds['last']=max(bounds['last'] or day,day)
-                if start<=day<=end:result.append(governance.display_event(e))
+        if r.get('housing') and (not only or only.startswith("housing-")):
+            releases = []
+            for publication in housing.release_rows(self.store, r["cutoff"]):
+                if only and only != "housing-" + publication["month"]:
+                    continue
+                day = publication["published_at"][:10]
+                bounds["first"] = min(bounds["first"] or day, day)
+                bounds["last"] = max(bounds["last"] or day, day)
+                if start <= day <= end:
+                    releases.append(publication)
+            entries = housing.calendar_events(self.store, r["cutoff"], r["housing"]["profile"]["cities"],
+                                              releases=releases)
+            result.extend(governance.display_event(e) for e in entries)
         return {
             "report_id": r["id"],
             "cutoff": r["cutoff"],
@@ -657,6 +628,7 @@ class Service:
             not in [
                 "useful",
                 "irrelevant",
+                "known",
                 "wrong",
             ]
         ):
@@ -683,7 +655,9 @@ class Service:
         if (
             not isinstance(text, str)
             or not 1 <= len(text) <= 600
-            or event_id not in self.store.events()
+            or not isinstance(event_id, str)
+            or not (self.store.events(event_id=event_id) or any(
+                e["id"] == event_id for e in (self.store.report() or {}).get("events", [])))
         ):
             raise ValueError("观察项需关联已有事件并包含文字")
         id = body.get("id") or core.digest([event_id, text])
@@ -781,8 +755,23 @@ def markdown(r):
                 + safe(e["analysis"]["summary"]),
             ]
         )
+        if e.get("also_reported_by"):
+            out.append("- 同题报道 · " + safe("、".join(e["also_reported_by"])))
+        if e.get("lpr_check"):
+            proof = e["lpr_check"]
+            out.append("- 两档报价与中国货币网一致 · " + safe(proof["quote"]) +
+                       " · 本机取得 " + safe(proof["known_at"]) + " · " + proof["source_url"])
+        for comparison in e.get("repo_changes", []):
+            out.append(f"- {comparison['term']}逆回购{comparison['basis']} · "
+                       f"{comparison['prior_rate']}% → {comparison['rate']}%（{comparison['bp']:+g} 个基点）"
+                       f" · {comparison['prior_date']} 对照公告 {comparison['prior_url']}")
+        if e.get("ranking", {}).get("why"):
+            out.extend(["推荐依据 · " + safe(e["ranking"]["why"]), safe(e["ranking"]["path"])])
+        if e.get("analysis", {}).get("counter"):
+            out.append("- 相反条件 · " + safe(e["analysis"]["counter"]))
         for source in e.get("conflicting_sources", []):
-            out.extend(["\n冲突来源：" + source["source_url"], safe(source["quote"])])
+            out.extend(["\n冲突来源 · " + safe(source["source_name"]) + " · " + source["source_url"],
+                        safe(source["quote"])])
         for p in e["analysis"]["paths"]:
             out.extend(
                 [

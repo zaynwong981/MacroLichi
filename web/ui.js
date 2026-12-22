@@ -26,10 +26,10 @@ const UI = (() => {
     button.setAttribute("aria-expanded", "false");
     button.removeAttribute("aria-controls");
     active = null;
-    if (focus && button.isConnected) button.focus();
+    if (focus && button.isConnected) button.focus({preventScroll: true});
   }
   function enhanceSelects(root) {
-    close();
+    if (active && (!active.button.isConnected || root.contains(active.button))) close();
     root.querySelectorAll("select").forEach((select) => {
       if (select.dataset.enhanced) return;
       select.dataset.enhanced = "true";
@@ -38,10 +38,18 @@ const UI = (() => {
       button.className = "select-trigger";
       button.setAttribute("aria-haspopup", "listbox");
       button.setAttribute("aria-expanded", "false");
-      const label = select.closest("label")?.firstChild?.textContent?.trim() || "选择选项";
+      const label = select.getAttribute("aria-label") || select.closest("label")?.firstChild?.textContent?.trim() || "选择选项";
       function sync() {
+        if (active?.button === button && select.disabled) close();
         button.disabled = select.disabled;
-        button.replaceChildren(document.createTextNode(select.selectedOptions[0]?.textContent || "请选择"));
+        button.replaceChildren(document.createTextNode(select.selectedOptions[0]?.label || "请选择"));
+        const sub = select.selectedOptions[0]?.dataset.sub;
+        if (sub) {
+          const note = document.createElement("span");
+          note.className = "choice-sub";
+          note.textContent = " " + sub;
+          button.append(note);
+        }
         button.insertAdjacentHTML("beforeend", icon("down"));
         button.setAttribute("aria-label", label + "：" + button.textContent);
       }
@@ -55,6 +63,7 @@ const UI = (() => {
       observer.observe(select,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled']});
       function open() {
         close();
+        if (select.disabled) return;
         const menu = document.createElement("div");
         menu.className = "select-menu";
         menu.id = "select-menu-" + ++sequence;
@@ -69,35 +78,57 @@ const UI = (() => {
           item.textContent = option.textContent;
           item.disabled = option.disabled;
           item.addEventListener("click", () => {
+            if (select.disabled || !select.isConnected) return close();
+            if (select.selectedIndex === index) return close(true);
             select.selectedIndex = index;
-            select.dispatchEvent(new Event("change", {bubbles: true}));
             close(true);
+            select.dispatchEvent(new Event("change", {bubbles: true}));
           });
           menu.append(item);
           return item;
         });
-        document.body.append(menu);
+        // A modal dialog makes all body-level siblings inert, including a floating list.
+        const modal = button.closest("dialog");
+        (modal || document.body).append(menu);
         const rect = button.getBoundingClientRect();
-        const below = window.innerHeight - rect.bottom - 12, above = rect.top - 12;
-        const down = below >= Math.min(menu.scrollHeight, 280) || below >= above;
-        menu.style.width = Math.min(Math.max(rect.width, 160), window.innerWidth - 24) + "px";
-        menu.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 12)) + "px";
+        const bounds = modal?.getBoundingClientRect() || {
+          left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight
+        };
+        const head = modal?.querySelector(".dialoghead")?.getBoundingClientRect();
+        const inHeader = !!button.closest(".dialoghead");
+        const lowerEdge = inHeader && head ? head.bottom : rect.bottom;
+        const below = bounds.bottom - lowerEdge - 14;
+        const above = inHeader ? 0 : rect.top - (head?.bottom || bounds.top) - 14;
+        const maxWidth = bounds.right - bounds.left - 24;
+        menu.style.minWidth = Math.min(Math.max(rect.width, 160), maxWidth) + "px";
+        menu.style.maxWidth = Math.min(maxWidth, Math.max(rect.width, 430)) + "px";
+        menu.style.width = modal || select.hasAttribute("data-brief-style") ? "max-content" : menu.style.minWidth;
+        menu.style.left = Math.max(bounds.left + 12, Math.min(rect.left, bounds.right - menu.offsetWidth - 12)) + "px";
+        const down = inHeader || below >= Math.min(menu.scrollHeight, 280) || below >= above;
         menu.style.maxHeight = Math.max(0, Math.min(280, down ? below : above)) + "px";
-        if (down) menu.style.top = rect.bottom + 6 + "px";
+        if (down) menu.style.top = lowerEdge + 6 + "px";
         else menu.style.bottom = window.innerHeight - rect.top + 6 + "px";
         active = {button, menu, anchorTop:rect.top, anchorLeft:rect.left};
         button.setAttribute("aria-expanded", "true");
         button.setAttribute("aria-controls", menu.id);
         const enabled = choices.filter((x) => !x.disabled);
-        (choices[select.selectedIndex] || enabled[0])?.focus({preventScroll: true});
+        const first = enabled.find(item => item.getAttribute("aria-selected") === "true") || enabled[0];
+        if (!first) return close(true);
+        function highlight(item) {
+          item.focus({preventScroll: true});
+          const top = item.offsetTop, bottom = top + item.offsetHeight;
+          if (top < menu.scrollTop) menu.scrollTop = top;
+          if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
+        }
+        highlight(first);
         menu.addEventListener("keydown", (e) => {
-          if (e.key === "Escape") { e.preventDefault(); close(true); }
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
           if (e.key === "Tab") { close(true); }
           if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
             e.preventDefault();
             const index = enabled.indexOf(document.activeElement);
             const next = e.key === "Home" ? 0 : e.key === "End" ? enabled.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + enabled.length) % enabled.length;
-            enabled[next]?.focus();
+            highlight(enabled[next]);
           }
         });
       }
@@ -107,6 +138,9 @@ const UI = (() => {
       });
     });
   }
+  document.addEventListener("close", (e) => {
+    if (active && e.target.contains(active.menu)) close();
+  }, true);
   document.addEventListener("pointerdown", (e) => {
     if (active && !active.menu.contains(e.target) && !active.button.contains(e.target)) close();
   });

@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from macro import core, governance, sources
+from macro import core, governance, portfolio, refresh
 from macro.service import Service
 
 
@@ -29,16 +29,14 @@ def main():
     governance.close_stale_runs(service.store)
     governance.normalize_events(service.store, [e for versions in service.store.events().values() for e in versions])
     if args.collect:
-        capture = governance.Capture(service.store)
-        try:
-            events, prices, fx, statuses = sources.collect(service.store.get('profile')['assets'], lambda msg: print(msg, flush=True), capture=capture)
-            capture.ingest(events, prices, fx, statuses)
-            service.remember_snapshot('source_status', statuses, core.now())
+        assets = portfolio.selected(service.store.get("profile"))
+        names = refresh.due(service.store, assets, core.dt(core.now()), force=True)
+        if names:
+            statuses, fx, _ = refresh.collect(service.store, assets, names, lambda msg: print(msg, flush=True))
+            service.remember_snapshot("source_status", statuses, core.now())
             if fx:
-                service.remember_snapshot('fx', fx, fx['fetched_at'])
-        except Exception as error:
-            capture.fail(type(error).__name__)
-            raise
+                service.remember_snapshot("fx", fx, fx["fetched_at"])
+            service.build(core.now(), use_llm=False)
     report = governance.profile(service.store)
     output = root / 'data/governance/latest-profile.json'
     output.parent.mkdir(exist_ok=True, parents=True)

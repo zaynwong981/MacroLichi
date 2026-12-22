@@ -6,7 +6,9 @@ import json
 import re
 import time
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
+from decimal import Decimal
+from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 from . import core
 
@@ -41,9 +43,66 @@ def clean_content(value):
     return cleaned.replace("\ufeff", "").strip()
 
 
+# Only explicit reverse-repo table layouts. The tender and fixed-rate series
+# have different meanings. Never compute a change across the two methods.
+REPO_TABLE = re.compile(
+    r"(?:隔夜)?逆回购操作情况\s+期限\s+"
+    r"(?:(操作利率)\s+投标量\s+中标量|(?:操作量|中标量)\s+(中标利率|操作利率))"
+    r"((?:\s+(?:隔夜|\d{1,3}天)\s+(?:[\d,.]+亿元\s+)?\d{1,2}(?:\.\d{1,4})?\s*[%％](?:\s+[\d,.]+亿元){0,2})+)")
+REPO_ROW = re.compile(
+    r"(隔夜|\d{1,3}天)\s+(?:[\d,.]+亿元\s+)?(\d{1,2}(?:\.\d{1,4})?)\s*[%％]")
+
+
+def repo_rates(text):
+    rates = {}
+    for table in REPO_TABLE.finditer(text):
+        basis = table[1] or table[2]
+        for term, rate in REPO_ROW.findall(table[3]):
+            if (term, basis) in rates and rates[term,basis] != rate:
+                return {}  # Ambiguous within this release.
+            rates[term,basis] = rate
+    return rates
+
+
+def repo_changes(groups, cutoff):
+    """Derive from official, comparable rows visible at the cutoff, with links to both dates."""
+    latest = []
+    for identifier, versions in groups.items():
+        if not identifier.startswith("pboc-omo-"):
+            continue
+        candidates = [e for e in versions if core.dt(e["known_at"]) <= cutoff and
+                      (not e.get("released_at") or core.dt(e["released_at"]) <= cutoff)]
+        if not candidates:
+            continue
+        event = max(candidates, key=lambda e:core.dt(e["known_at"]))
+        if (event.get("source_name") != "中国人民银行" or event.get("imported") or
+                urlparse(event["source_url"]).hostname != "www.pbc.gov.cn" or
+                event.get("status") == "conflict" or not event.get("date") or
+                identifier != "pboc-omo-"+event["date"]):
+            continue
+        latest.append(event)
+    prior, changes = {}, {}
+    for e in sorted(latest,key=lambda x:x["date"]):
+        day = date.fromisoformat(e["date"])
+        if day > cutoff.astimezone(core.CN).date():
+            continue
+        for key, rate in repo_rates(e["quote"]).items():
+            previous = prior.get(key)
+            prior[key] = (rate,day,e["source_url"])
+            if previous is None or not timedelta(0) < day-previous[1] <= timedelta(days=7):
+                continue
+            bp = (Decimal(rate)-Decimal(previous[0]))*100
+            if bp:
+                changes.setdefault(e["id"],[]).append(dict(term=key[0], basis=key[1], rate=rate,
+                    prior_rate=previous[0], prior_date=previous[1].isoformat(), prior_url=previous[2], bp=float(bp)))
+    return changes
+
+
 def calendar_summary(e):
     """Extract an evidence sentence, not an invented causal interpretation."""
     title = clean_content(e.get("title", ""))
+    if e.get("corpus"):
+        return core.brief(title, 38)
     if e.get("kind") == "calendar":
         for word, label in [("FOMC", "美联储议息会议"), ("CPI", "CPI / PPI 发布" if "PPI" in title else "CPI 发布"), ("采购经理", "PMI 发布"), ("国民经济", "国民经济数据发布"), ("Employment", "美国非农就业发布"), ("Consumer Price", "美国 CPI 发布")]:
             if word.lower() in title.lower():
@@ -51,30 +110,45 @@ def calendar_summary(e):
         return title[:36]
     text = clean_content(e.get("quote", ""))
     if e.get("id", "").startswith("pboc-omo-"):
+        if e.get("repo_changes"):
+            return "，".join(f"{x['term']}逆回购{x['basis']} {x['prior_rate']}% → {x['rate']}%"
+                            for x in e["repo_changes"])
         if "7天期逆回购操作量为零" in text:
             short = "7天逆回购操作量为零"
         else:
             amount = re.search(r"开展了([\d,]+)亿元(\d+)天期逆回购", text)
             short = f"{amount[2]}天逆回购 {amount[1]}亿元" if amount else "央行公开市场操作公告"
         overnight = re.search(r"开展了([\d,]+)亿元隔夜逆回购", text)
-        return short + (f"；隔夜 {overnight[1]}亿元" if overnight else "")
+        if overnight and short == "央行公开市场操作公告":
+            short = f"隔夜逆回购 {overnight[1]}亿元"
+        elif overnight:
+            short += f"；隔夜 {overnight[1]}亿元"
+        rates = repo_rates(text)
+        if len(rates) == 1:
+            (term, basis), value = next(iter(rates.items()))
+            label = basis if short.startswith(term) else term+basis
+            short += f" · {label} {value}%"
+        return short
     sentences = re.split(r"[。！？\n]", text)
     candidates = [s.strip() for s in sentences if re.search(r"央行|逆回购|MLF|LPR|美联储|CPI|PCE|非农|降准|汇率|货币政策", s, re.I)]
     chosen = next((s for s in candidates if 6 <= len(s) <= 70), candidates[0] if candidates else title)
     chosen = re.sub(r"^(财联社|新华社).*?(日电|电)[，：: ]*", "", chosen)
-    chosen = re.sub(r"^[①②③④⑤⑥⑦⑧⑨⑩\d、. ]+", "", chosen)
+    chosen = re.sub(r"^\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2}、|\d{1,2}\.(?!\d))\s*", "", chosen)
     chosen = re.sub(r"^\d{4}年\d{1,2}月\d{1,2}日", "", chosen)
     chosen = chosen.removeprefix("今日")
     return chosen[:35] + ("…" if len(chosen) > 35 else "")
 
 
 def is_excluded(e):
-    return EXCLUDED_SOURCE in e.get("source_name", "") or e.get("id", "").startswith(EXCLUDED_SOURCE + "-")
+    name = str(e.get("source_name", "")).strip().lower()
+    return (EXCLUDED_SOURCE in name or str(e.get("id", "")).lower().startswith(EXCLUDED_SOURCE + "-")
+            or name in {"新闻联播", "新闻联播文字稿", "央视新闻联播", "央视新闻联播文字稿"}
+            or isinstance(e.get("corpus"), dict) and e["corpus"].get("key") == EXCLUDED_SOURCE)
 
 
 def display_event(e):
     result = dict(e)
-    result["quote_clean"] = clean_content(e.get("quote", ""))
+    result["quote_clean"] = e.get("quote", "") if e.get("corpus") else clean_content(e.get("quote", ""))
     result["source_is_documentation"] = e.get("source_url", "").startswith("https://tushare.pro/document/")
     result["display_phase"] = {"news": "资讯已发布", "policy": "公告已发布"}[e["kind"]] if e.get("kind") in ("news", "policy") and e.get("phase") == "已公布" else e.get("phase", "")
     result["calendar_summary"] = calendar_summary(e)
@@ -129,11 +203,11 @@ def initialize(store):
 
 
 def source_key(name):
-    return {"Federal Reserve":"Fed 日历", "国家统计局":"国家统计局日历", "中国人民银行":"央行公告", "BEA":"BEA 日历", "BLS":"BLS 日历"}.get(name, name.replace("Tushare · ", "Tushare "))
+    return {"Federal Reserve":"Fed 日历", "国家统计局":"国家统计局日历", "中国人民银行":"央行公告", "BEA":"BEA 日历", "BLS":"BLS 日历", "纽约联储经济日历":"BLS 日历"}.get(name, name.replace("Tushare · ", "Tushare "))
 
 
 def event_version(e):
-    return core.digest({k:v for k,v in e.items() if k not in ["known_at", "fetched_at", "version", "recorded_at"]})
+    return core.digest({k:v for k,v in e.items() if k not in ["known_at", "fetched_at", "version", "recorded_at", "first_observed_at"]})
 
 
 def normalize_events(store, events, run_id=None):
@@ -142,10 +216,7 @@ def normalize_events(store, events, run_id=None):
         for original in events:
             try:
                 e = core.sanitize_event(original)
-                if (
-                    EXCLUDED_SOURCE in e.get("source_name", "")
-                    or e.get("id", "").startswith(EXCLUDED_SOURCE + "-")
-                ):
+                if is_excluded(e):
                     continue
                 if e.get("start_date"):
                     from datetime import datetime
@@ -160,7 +231,7 @@ def normalize_events(store, events, run_id=None):
                     flags.append("missing_original_url")
                 if len(e["quote"]) >= 12000:
                     flags.append("excerpt_truncated")
-                captured = c.execute("SELECT min(i.started_at) FROM lineage l JOIN ingest_runs i ON i.id=l.run_id WHERE l.entity_type='event' AND l.entity_id=? AND l.entity_version=?", (e["id"], event_version(e))).fetchone()[0]
+                captured = None if run_id else c.execute("SELECT min(i.started_at) FROM lineage l JOIN ingest_runs i ON i.id=l.run_id WHERE l.entity_type='event' AND l.entity_id=? AND l.entity_version=?", (e["id"], event_version(e))).fetchone()[0]
                 if not run_id and (not captured or core.dt(captured) > core.dt(e["known_at"])):
                     flags.append("legacy_excerpt_only")
                 c.execute("INSERT OR IGNORE INTO event_records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (

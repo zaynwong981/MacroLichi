@@ -4,6 +4,7 @@ import json
 import math
 import re
 from datetime import datetime
+from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 from . import core
 
@@ -337,16 +338,38 @@ def save_document(store, document, raw_id=None, known_at=None, run_id=None):
         if run_id:c.execute('INSERT OR IGNORE INTO lineage VALUES (?,?,?,?,?)',(run_id,body['source_name'],'housing_document',body['id'],version))
 
 
-def calendar_events(store, cutoff, cities):
+def market_distribution(facts):
+    """Anonymous counts at published precision. Never substitute zero for a missing index."""
+    groups = []
+    for market, name in TYPES.items():
+        rows = [f for f in facts if f['market'] == market]
+        if len(rows) != len(CITIES) or {f['city'] for f in rows} != set(CITIES):
+            return []
+        indices = [f['mom'] for f in rows if f['mom'] is not None]
+        groups.append(dict(name=name, up=sum(v > 100 for v in indices),
+                           flat=indices.count(100), down=sum(v < 100 for v in indices),
+                           missing=len(rows) - len(indices)))
+    return groups
+
+
+def calendar_events(store, cutoff, cities, *, releases=None):
     result=[]
-    for r in release_rows(store,cutoff):
+    for r in release_rows(store,cutoff) if releases is None else releases:
         d=json.loads(r['body']);day=r['published_at'][:10]
         with store.connect() as c:
-            rows=[dict(f) for f in c.execute("SELECT * FROM housing_facts WHERE month=? AND version=? AND area='all'",(r['month'],r['version'])) if f['city'] in cities]
+            facts = [dict(f) for f in c.execute(
+                "SELECT city,market,mom,yoy FROM housing_facts WHERE month=? AND version=? AND area='all'",
+                (r['month'],r['version']))]
+        rows = [f for f in facts if f['city'] in cities]
+        distribution = market_distribution(facts)
         summary='；'.join(f"{f['city']}{TYPES[f['market']]}环比{change_text(f['mom'])}，同比{change_text(f['yoy'])}" for f in rows)
         synthetic = bool(d.get('synthetic'))
         e=core.sanitize_event(dict(id='housing-'+r['month'],title=r['month']+(' · 合成体验住宅指数' if synthetic else ' · 70城住宅销售价格公报'),country='CN',source_url=r['source_url'],source_name=d.get('source_name','国家统计局70城'),quote=summary or d['method_note'],known_at=r['known_at'],released_at=r['published_at'],date=day,reference=r['month'],basis='合成交互样例' if synthetic else '城市市辖区住宅销售价格指数',unit='指数',kind='housing',factors=[],fact_status='合成示例' if synthetic else '官方公报',precision='minute',example=synthetic))
         e.update(calendar_date=day,calendar_start=day,phase='已公布',analysis_status='房产观察 · 本地统计',evidence_strength='官方统计',evidence_reason='城市统计非单套估值',score=0,matches=[],market_responses=[],related_weight=None,surprise=None,version=r['version'],versions=[dict(version=r['version'],known_at=r['known_at'],quote=e['quote'],actual=None,forecast=None,fact_status='官方公报',released_at=r['published_at'])],date_note='北京时间 (GMT+8)',analysis=dict(summary=summary or '查看房产观察中的城市趋势与统计范围。',paths=[],watch=['结合LPR、地方政策和个人合同核对，不从价格指数推断成交热度。']))
+        # The selected-city table is local only. Research receives the aggregate below.
+        official = (not synthetic and urlsplit(r['source_url']).hostname in {'www.stats.gov.cn', 'stats.gov.cn'}
+                    and bool(distribution))
+        e.update(housing_rows=rows, housing_counts=distribution, housing_official=official)
         result.append(e)
         if synthetic:
             e['evidence_strength']='合成示例'

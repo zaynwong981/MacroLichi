@@ -51,3 +51,23 @@ test("ordinary Chinese words are never interpreted as clock times", () => {
     "统一日历，第一时间，存在一点影响，上一月，下一月",
   );
 });
+test("portfolio errors point to the first correctable field and respect selection modes", () => {
+  const a = {market:"A", id:"600036.SH", name:"个股甲"};
+  const b = {market:"HK", id:"00700.HK", name:"个股乙"};
+  const c = {market:"US", id:"BRK.B", name:"个股丙"};
+  const check = (rows,mode="all",ids=[])=>D.portfolioIssue(rows,mode,ids);
+  assert.equal(check([a,b,c]),null);
+  assert.equal(check([a,b,c],"custom",[c.id]),null);
+  assert.ok(check([a,b,c],"custom"));
+  assert.ok(check([a],"HK"));
+  assert.equal(check([],"general"),null);
+  assert.equal(check([],"cash"),null);
+  assert.equal(check([{...b,market:"A"}]).field,"id");
+  assert.equal(check([{...a,name:" "}]).field,"name");
+  assert.equal(check([a,b,a]).previous,0);
+  assert.equal(check([a,{...b,holding:-2}]).index,1);
+  assert.equal(check([{...a,holding:Infinity}]).field,"holding");
+  assert.equal(check([{...a,weight:0,holding:0},{...b,weight:100}]),null);
+  assert.equal(check([{...a,weight:55},{...b,weight:46}]).field,"weight");
+  assert.equal(check([{...a,weight:-1}]).field,"weight");
+});

@@ -71,6 +71,20 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["date"], f"{year}-09-30")
 
+    def test_bea_distinguishes_simultaneous_gdp_and_outlays_across_years(self):
+        html = """<table><tr><th>Year 2026</th></tr>
+          <tr><td>December 22 8:30 AM</td><td>GDP, State GDP and State Personal Income</td></tr>
+          <tr><td>December 22 8:30 AM</td><td>Personal Income and Outlays, November 2026</td></tr>
+          <tr><th>Year 2027</th></tr>
+          <tr><td>January 25 8:30 AM</td><td>GDP, 4th Quarter 2026</td></tr></table>"""
+        with patch.object(sources, "soup", return_value=BeautifulSoup(html, "html.parser")):
+            rows = sources.bea_events()
+        self.assertEqual([e['title'] for e in rows],
+                         ['美国 GDP 发布', '美国个人收入与支出（含 PCE）', '美国 GDP 发布'])
+        self.assertEqual(rows[0]['scheduled_at'], rows[1]['scheduled_at'])
+        self.assertNotEqual(rows[0]['id'], rows[1]['id'])
+        self.assertEqual([e['date'] for e in rows], ['2026-12-22', '2026-12-22', '2027-01-25'])
+
     def test_truncation_splits_chunk_and_parent_is_not_admitted(self):
         job_id = backfill.ensure_job(self.store, date(2024, 2, 1))
         with self.store.connect() as connection:

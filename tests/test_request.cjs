@@ -1,5 +1,17 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const Net = require('../web/request.js');
+test('stale snapshots preserve the structured error code without retrying', async () => {
+  const original = global.fetch; let calls = 0;
+  global.fetch = async () => {
+    calls++;
+    return {ok:false, json:async()=>({error:'本期列表已更新',code:'report_changed'})};
+  };
+  try {
+    await assert.rejects(Net.json('/api/investment', {method:'POST'}),
+      {message:'本期列表已更新',code:'report_changed'});
+    assert.equal(calls,1);
+  } finally { global.fetch = original; }
+});
 test('structured server errors reach the user; writes are never replayed', async () => {
   const original = global.fetch; let calls = 0;
   global.fetch = async () => { calls++; return {ok:false, json:async()=>({error:'页面已过期，请刷新'})}; };

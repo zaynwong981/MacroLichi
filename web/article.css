@@ -1,0 +1,29 @@
+/* Long evidence tables scroll inside the source, independently of the dialog. */
+.article-structure { border-inline-start: 3px solid #d7b7bf; padding: 10px 16px; margin: 10px 0; background: #fbf9fa; }
+.article-structure .article-paragraph { white-space: pre-line; line-height: 1.75; overflow-wrap: anywhere; margin: 0; }
+.article-data { display: grid; grid-template-columns: minmax(0,1fr); margin: 10px 0; align-items: stretch; gap: 16px; }
+.article-data.with-plot { grid-template-columns: minmax(220px,.85fr) minmax(320px,1.35fr); }
+.article-scroll { max-height: 355px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: white; }
+.article-scroll table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.article-scroll caption { padding: 8px 12px; font-size: 14px; text-align: left; font-weight: 600; }
+.article-scroll thead { position: sticky; top: 0; background: #f2edef; }
+.article-scroll tr > :is(td,th) { min-width: 76px; padding: 8px 12px; line-height: 1.55; text-align: right; white-space: pre-line; overflow-wrap: anywhere; border: 0; border-bottom: 1px solid var(--line); }
+.article-scroll tr > :first-child { text-align: left; }
+.article-scroll th { color: #5a4a51; font-weight: 550; }
+.article-scroll tbody tr:last-child td { border-bottom: none; }
+.article-scroll tbody tr:hover { background: #fff9f9; }
+.article-plot { display: flex; flex-direction: column; justify-content: center; margin: 0; font-size: 13px; padding: 8px 12px; background: white; border: 1px solid var(--line); border-radius: 7px; }
+.article-plot figcaption { font-weight: 600; }
+.article-plot figcaption span { font-weight: 400; float: right; color: var(--muted); }
+.article-plot svg { width: 100%; max-height: 190px; overflow: visible; }
+.article-plot text { font-size: 12px; fill: #615964; }
+.article-axis { stroke: var(--line); stroke-width: 1; }
+.article-plot polyline, .article-plot circle { stroke: var(--accent); stroke-width: 2.4; stroke-linejoin: round; }
+.article-plot circle { fill: white; }
+.article-plot circle:hover { fill: var(--accent); }
+.article-notice, .article-proof { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.article-proof { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.article-proof details { margin: 0; padding: 0; border: 0; }
+.article-proof details[open] { width: 100%; }
+.article-proof summary { color: var(--accent); font-size: 13px; font-weight: 500; cursor: pointer; }
+@media(max-width: 800px) { .article-data.with-plot { grid-template-columns: minmax(0,1fr); } }

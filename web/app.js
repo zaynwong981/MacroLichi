@@ -15,18 +15,37 @@ const $ = (s) => document.querySelector(s),
 const names = {
   housing: "房产观察",
   catalog: "数据启动台",
-  report: "事件日历",
-  assets: "关注资产",
-  settings: "系统设置",
+  report: "研究工作台",
+  assets: "我的资产",
+  settings: "设置与数据",
   history: "历史与复盘",
 };
 let state,
   report,
-  view = ['catalog','housing'].includes(location.hash.slice(1)) ? location.hash.slice(1) : "report",
+  view = Object.hasOwn(names,location.hash.slice(1)) ? location.hash.slice(1) : "report",
   draft,
   selectedEvent,
   timer,
   toastTimer;
+const expandedAssets = new WeakSet(), newAssets = new WeakSet();
+// Editing a new ticker must not toggle a saved card with the same temporary code.
+const checkedAssets = new WeakMap();
+let expandedCalendar = null;
+let homeSection = "feed";
+function sectionNav() {
+  const area = {housing:"assets",catalog:"settings"}[view] || view;
+  const tabs = {assets:[["assets","证券与现金"],["housing","房产观察"]],
+    settings:[["settings","系统设置"],["catalog","数据启动台"]]}[area];
+  if (!tabs) return "";
+  return `<nav class="section-nav" aria-label="${names[area]}分区">${tabs.map(([id,name])=>
+    `<button data-view="${id}" ${view===id?'aria-current="page"':""}>${name}</button>`).join("")}</nav>`;
+}
+function homeNav() {
+  return `<div class="section-nav home-nav" role="group" aria-label="工作台资料">
+    ${[["feed","相关资讯"],["calendar","事件日历"],["portfolio","资产与汇率"]].map(([id,name])=>
+      `<button data-section="${id}" aria-pressed="${homeSection===id}">${name}</button>`).join("")}
+    <a class="algorithm-link" href="/guide.html#ranking" target="_blank" rel="noopener">排序规则 ${UI.icon("right")}</a></div>`;
+}
 let savingAssets = false, showAllPriorities = false, assetQuery = '', onlySelected = false, pollFailures = 0;
 function shortSummary(text) {
   const chars=Array.from(String(text||'').replace(/\s+/g,' ').trim());
@@ -41,11 +60,13 @@ let calendarMode,
   calendarData,
   calendarError,
   calendarLoading;
+const changeText = (delta, label) => `<span class="${Display.changeClass(delta)}">${esc(label)}</span>`;
 const pct = (v) => (v >= 0 ? "+" : "") + (v * 100).toFixed(2) + "%";
 const tags = (a) =>
   `<div class="tagrow">${a.map((x) => `<span class="tag">${esc(x)}</span>`).join("")}</div>`;
 const pill = (s, c = "") => `<span class="pill ${{"已公布":"phase-published", "等待数据":"phase-waiting", "待公布":"phase-upcoming"}[s] || c}">${esc(s)}</span>`;
 const link = (url, label) =>
+  /^https?:\/\/example\.(?:com|org|net)\//.test(url) ? '<span class="small muted">合成示例</span>' :
   `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="inline-link">${esc(label)} ↗</a>`;
 function toast(msg) {
   $("#toast").textContent = msg;
@@ -60,8 +81,14 @@ async function api(path, body) {
   });
 }
 
+let stateRequest = 0;
 async function refresh(reset = true) {
-  state = await api("state");
+  const request = ++stateRequest;
+  const latest = await api("state");
+  if (request !== stateRequest) return state;
+  state = latest;
+  // Settings, feedback and imports can reveal a job started in another tab.
+  if (state.job.status === "running") watchJob(0);
   if (reset) report = state.report;
   if (!calendarMode) calendarMode = state.settings?.calendar_view || "week";
   return state;
@@ -70,12 +97,20 @@ function head(title, sub, actions = "") {
   return `<div class="pagehead"><div><h1>${title}</h1><div class="muted small">${sub}</div></div><div class="actions">${actions}</div></div>`;
 }
 function generateButton() {
-  return `<button class="primary" data-action="generate" ${state.job.status === "running" ? "disabled" : ""}>↻ ${state.job.status === "running" ? "正在更新…" : "更新本期周报"}</button>`;
+  const busy = state.job.status === 'running';
+  if (historyPinned || report?.id !== state.report?.id) return `<a class="button" href="/api/export?id=${esc(report.id)}">导出 Markdown</a><button class="primary" data-view="report">回到最新内容</button>`;
+  return `<details class="report-actions"><summary>本期周报 ${UI.icon("down")}</summary>
+    <div><a class="button" href="/api/export?id=${esc(report.id)}">导出 Markdown</a>
+    ${state.demo_mode ? "" : `<button data-action="generate" title="调用所选模型解读本期事件，可能计费" ${busy ? 'disabled' : ''}>生成 AI 周报</button>`}</div></details>
+    ${state.demo_mode ? "" : `<button class="primary" data-action="refresh-data" ${busy ? 'disabled' : ''}>${busy ? '正在更新…' : '更新资讯'}</button>`}`;
 }
 function resetCalendar() {
+  showAllPriorities = false;
+  expandedCalendar = null;
   calendarAnchor = Display.dayKey(report.cutoff);
   calendarSelection = null;
   calendarReportId = report.id;
+  calendarLoading = false;
   calendarKey = null;
   calendarData = null;
   calendarError = null;
@@ -109,8 +144,28 @@ async function loadCalendar() {
   }
   if (calendarKey === key) {
     calendarLoading = false;
-    if (view === "report") render();
+    paintCalendar();
   }
+}
+function paintCalendar() {
+  if (view === "report") {
+    const panel=$('[data-section-panel="calendar"]');
+    if (!panel) return;
+    const focus=document.activeElement;
+    const data=panel.contains(focus) ? JSON.stringify(focus.dataset) : null;
+    panel.innerHTML=calendarView()+diary();
+    present(panel);
+    UI.enhanceSelects(panel);
+    if(data && !panel.hidden && !$("dialog[open]")) {
+      [...panel.querySelectorAll("button,input")].find(b=>b.id===focus.id && JSON.stringify(b.dataset)===data)?.focus({preventScroll:true});
+    }
+  }
+}
+function updateCalendar() {
+  // Show the busy state before the first lazy fetch completes. A slow
+  // database must not briefly show an empty day as a finished result.
+  void loadCalendar();
+  paintCalendar();
 }
 function calendarView() {
   const days = calendarDays(),
@@ -135,64 +190,115 @@ function calendarView() {
     )}</div><div class="actions"><button data-calendar-bound="first" aria-label="最早记录日" title="最早记录日" ${!calendarData?.bounds?.first ? "disabled" : ""}>${UI.icon("first")}</button><button data-calendar-step="-1" aria-label="上一${{ day: "天", week: "周", month: "月" }[calendarMode]}" title="上一${{ day: "天", week: "周", month: "月" }[calendarMode]}">${UI.icon("left")}</button><button data-action="calendar-today">今天</button><button data-calendar-step="1" aria-label="下一${{ day: "天", week: "周", month: "月" }[calendarMode]}" title="下一${{ day: "天", week: "周", month: "月" }[calendarMode]}">${UI.icon("right")}</button><button data-calendar-bound="last" aria-label="最晚记录日" title="最晚记录日" ${!calendarData?.bounds?.last ? "disabled" : ""}>${UI.icon("last")}</button></div></div></div>
     <div class="calendar-grid ${calendarMode}">${calendarMode !== "day" ? ["一", "二", "三", "四", "五", "六", "日"].map((x) => `<div class="weekday">周${x}</div>`).join("") : ""}${days
       .map((key) => {
-        const rows = events.filter((e) => Display.onDay(e, key));
-        return `<button class="calendar-cell ${key === today ? "today" : ""} ${calendarMode === "month" && key.slice(0, 7) !== calendarAnchor.slice(0, 7) ? "outside" : ""}" data-calendar-day="${key}" aria-pressed="${calendarSelection === key}" ${key === today ? 'aria-current="date"' : ""} aria-label="${key.replaceAll("-", "/")}，${calendarLoading ? "正在读取" : rows.length + " 个已保存事件"}" ${calendarLoading || calendarError ? "disabled" : ""}><span class="day-number">${calendarMode === "day" ? key.replaceAll("-", "/") : Number(key.slice(8))}${key === today ? "<small>今天</small>" : ""}</span><span class="day-count">${calendarLoading ? "…" : rows.length ? rows.length + " 项" : "—"}</span><span class="day-preview">${rows
-          .slice(0, calendarMode === "month" ? 1 : 2)
-          .map((e) => `<span>${esc(Display.normalize(e.calendar_summary || e.title))}</span>`)
+        const rows = events.filter((e) => Display.onDay(e, key))
+          .sort((a,b) => Number(a.kind==='news') - Number(b.kind==='news'));
+        const previews = rows.slice(0, calendarMode === "month" ? 1 : 2)
+          .map(e => Display.normalize(e.calendar_summary || e.title));
+        const preview = previews.length ? "。" + esc(previews.join("。")) : "";
+        return `<button class="calendar-cell ${key === today ? "today" : ""} ${calendarMode === "month" && key.slice(0, 7) !== calendarAnchor.slice(0, 7) ? "outside" : ""}" data-calendar-day="${key}" aria-pressed="${calendarSelection === key}" ${key === today ? 'aria-current="date"' : ""} aria-label="${key.replaceAll("-", "/")}，${calendarLoading ? "正在读取" : rows.length + " 个已保存事件" + preview}" ${calendarLoading || calendarError ? "disabled" : ""}><span class="day-number">${calendarMode === "day" ? key.replaceAll("-", "/") : Number(key.slice(8))}${key === today ? "<small>今天</small>" : ""}</span><span class="day-count">${calendarLoading ? "…" : rows.length ? rows.length + " 项" : "—"}</span><span class="day-preview">${previews
+          .map(text => `<span title="${esc(text)}">${esc(text)}</span>`)
           .join("")}</span></button>`;
       })
       .join(
         "",
-      )}</div><div class="calendar-caption"><span>${calendarError ? esc(calendarError) + ' <button class="textbutton" data-action="calendar-retry">重新读取</button>' : calendarLoading ? "正在读取已保存日程…" : "点击日期查看当日事件 · 空白日期表示没有已保存事件"}</span><span>资料截至 ${date(report.cutoff)}</span></div><p class="small muted calendar-note">展示官方日程、政策与本期精选资讯。精确时刻统一为 GMT+8；仅日期的美国日程沿用来源日期。切换日历不会联网更新。</p></section>`;
+      )}</div><div class="calendar-caption"><span>${calendarError ? esc(calendarError) + ' <button class="textbutton" data-action="calendar-retry">重新读取</button>' : calendarLoading ? "正在读取已保存日程…" : "点击日期查看当日日程和入选资讯"}</span><span>北京时间 · 仅标日期的美国日程沿用当地日期</span></div></section>`;
 }
 function eventRows(events) {
-  return events
-    .map(
-      (e) =>
-        `<article class="eventrow"><div class="eventdate">${esc(e.start_date && !e.scheduled_at && !e.released_at ? e.start_date.replaceAll("-", "/") + " — " + e.date.slice(5).replace("-", "/") : (Display.eventDay(e) || "待定").replaceAll("-", "/"))}<small>${
-          e.released_at || e.scheduled_at
-            ? esc(
-                date(e.released_at || e.scheduled_at)
-                  .split("-")
-                  .slice(1)
-                  .join("-"),
-              )
-            : "时刻未确认"
-        }</small></div><div><div class="tagrow">${pill(UI.country(e.country), "gray")}${pill(e.display_phase || e.phase, e.phase === "待公布" ? "" : "gray")}</div><h3>${esc(e.title)}</h3><p>${esc(e.source_name)}${e.date_note ? " · " + esc(e.date_note) : ""}</p></div><button data-event="${esc(e.id)}">查看详情</button></article>`,
-    )
-    .join("");
+  return events.map((e) => {
+    const time = e.released_at || e.scheduled_at;
+    const day = (Display.eventDay(e) || "待定").replaceAll("-", "/");
+    const period = e.start_date && !time && e.start_date!==e.date
+      ? e.start_date.slice(5).replace('-', '/') + " – " + day.slice(5) : day;
+    return `<article class="eventrow">
+      <div class="eventdate">${esc(period)}<small>${time ? esc(date(time).slice(11,16)) : e.country==='US'?'美国当地日期':'时刻未确认'}</small></div>
+      <div><h3>${esc(e.title)}</h3><p>${esc([e.display_phase || e.phase,e.source_name].filter(Boolean).join(' · '))}</p></div>
+      <button class="textbutton" data-event="${esc(e.id)}">查看详情 ${UI.icon("right")}</button>
+    </article>`;
+  }).join("");
 }
+function diaryKey() {
+  return [calendarReportId, calendarMode, calendarAnchor, calendarSelection].join('|');
+}
+function diary() {
+  const selected = calendarSelection || (calendarMode==='day' ? calendarAnchor : null);
+  // Already ranked news is available on its own day, not listed twice by default.
+  const rows = calendarEvents().filter((e) => selected ? Display.onDay(e, selected) : e.kind!=='news');
+  const expanded = expandedCalendar===diaryKey();
+  const visible = expanded ? rows : rows.slice(0,5);
+  const heading = selected ? selected.replaceAll('-', '/') + ' 的事件' : '日程与公告';
+  const status = calendarLoading ? '正在读取日程…' : calendarError ? '读取失败，请在日历下方重试。'
+    : !rows.length ? (selected ? '这一天暂无已保存事件。' : '当前范围暂无已保存的日程和公告。') : '';
+  return `<section id="day-events" tabindex="-1">
+    <div class="sectionhead"><h2>${esc(heading)}</h2>
+      <div class="actions"><span class="small muted">${calendarLoading ? '读取中' : rows.length+' 项'}</span>
+      ${calendarSelection && calendarMode!=='day' ? '<button class="textbutton" data-action="calendar-clear">查看当前范围</button>' : ''}</div>
+    </div>
+    <div class="panel">${status ? `<p class="empty-text">${esc(status)}</p>` : eventRows(visible)}
+    ${rows.length>5 ? `<button class="textbutton feed-more" data-action="toggle-diary" aria-expanded="${expanded}">${expanded?'收起':'查看其余 '+(rows.length-5)+' 项'} ${UI.icon(expanded?'up':'down')}</button>` : ''}</div>
+  </section>`;
+}
+function conciseTime(s) {
+  if (!s) return '待确认';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s.slice(5).replace('-', '/') + ' · 时刻待定';
+  return date(s).slice(5, 16).replace('-', ' ');
+}
+function readingLabel(r) {
+  return ({all:'全部资产',A:'A 股组合',HK:'港股组合',US:'美股组合',custom:'自定义组合',
+    general:'市场概览',cash:'现金观望'}[r.profile.selection_mode || 'all'] || '关注组合');
+}
+function recommendationFeed(events) {
+  const rows = events.slice(0, showAllPriorities ? 10 : 5);
+  const latest = report.reading?.latest;
+  const freshness = latest ? `本期检索的资讯最新发布时间为 ${latest.slice(5,16).replace('-', '/')}` : '';
+  const history = historyPinned || report.id !== state.report.id;
+  return `<section class="recommendations" aria-labelledby="feed-title"><div class="sectionhead">
+    <div class="feed-heading"><h2 id="feed-title" class="feed-label">与你相关的事件</h2>
+      <span class="small muted" title="${esc(freshness)}">${esc(readingLabel(report))} · ${history ? '历史快照' : '按相关性排序'}${latest ? ' · 资讯截至 ' + esc(latest.slice(5,16).replace('-', '/')) : ''}</span>
+    </div><button class="textbutton" data-view="assets">调整关注 ${UI.icon('right')}</button></div>
+    <div class="panel feed-list">${rows.map((e, i) => {
+      const r = e.ranking || {};
+      const summary = e.analysis_status?.startsWith('模型') && r.basis !== '现金观察' ? e.card_summary : r.path || e.card_summary;
+      const fact = e.actual != null ? [e.metric_name || e.reference, e.actual, e.unit].filter(x=>x!=null).join(' ')
+        : e.id.startsWith('pboc-omo-') && e.calendar_summary !== e.title ? e.calendar_summary : '';
+      const status = e.status === 'conflict' ? '来源冲突' : e.lpr_check ? '两档报价与官网一致'
+        : e.kind === 'news' ? r.story || '媒体报道' : e.display_phase || e.phase;
+      const also = e.also_reported_by || [];
+      const label = r.why || (e.matches || []).map(a => a.name).join('、') || '市场概览';
+      return `<article class="feed-row"><span class="feed-index" aria-label="第 ${i+1} 条">${String(i+1).padStart(2,'0')}</span>
+        <div class="feed-content">
+          <div class="feed-meta"><span class="feed-why">${esc(label)}</span><span class="divider-dot" aria-hidden="true">·</span>
+          <span>${esc(status)}</span><span class="byline">${esc(e.source_name)}${also.length ? `<span title="${esc(also.join('、'))}"> 等 ${also.length+1} 家</span>` : ''} · ${esc(conciseTime(e.released_at || e.scheduled_at || e.date))}</span></div>
+          <h3><button class="feed-title" data-event="${esc(e.id)}">${esc(e.title)}${fact ? `<span> · ${esc(shortSummary(fact))}</span>` : ''}</button></h3>
+          <p>${esc(summary)}</p>
+        </div><button class="feed-open textbutton" data-event="${esc(e.id)}" aria-label="查看第 ${i+1} 条详情">${Investment.available(e, report, state, historyPinned) ? '投资赋能' : '详情'} ${UI.icon("right")}</button>
+      </article>`;
+    }).join('') || '<div class="feed-empty"><p>暂无与当前关注条件相关的资料。</p><button data-view="assets">调整关注</button></div>'}
+    ${events.length > 5 ? `<button class="textbutton feed-more" data-action="toggle-priorities" aria-expanded="${showAllPriorities}">${showAllPriorities ? '收起' : '再看 ' + (Math.min(10,events.length)-5) + ' 条'} ${UI.icon(showAllPriorities ? 'up' : 'down')}</button>` : ''}</div></section>`;
+}
+
 function reportView() {
   const r = report;
-  if (!r) return head("事件日历", "从你的关注资产出发", generateButton());
+  if (!r) return head("研究工作台", "从你的关注资产出发", generateButton());
   if (calendarReportId !== r.id) resetCalendar();
   const events = r.events.filter((e) => !e.display_excluded);
-  const selected =
-    calendarSelection || (calendarMode === "day" ? calendarAnchor : null);
-  const list = selected
-    ? calendarEvents().filter((e) => Display.onDay(e, selected))
-    : calendarEvents();
+  const pinned = historyPinned || r.id !== state.report.id;
   return (
     head(
-      "从事件，看见关联",
-      `报告截止 ${date(r.cutoff)} · ${{all:'全部资产',A:'A 股组合',HK:'港股组合',US:'美股组合',custom:'自定义组合'}[r.profile.selection_mode || 'all']} · ${r.profile.assets.length} 只资产 · ${esc(r.mode)}`,
-      `${r.mode.includes("历史") ? pill(r.mode.includes("回放") ? "历史回放" : "历史样例", "amber") : r.id !== state.report?.id ? pill("历史快照", "amber") : ""}<a class="button" href="/api/export?id=${esc(r.id)}">导出 Markdown</a>${generateButton()}`,
+      pinned ? "历史快照" : "研究工作台",
+      `${esc(readingLabel(r))}${r.profile.assets.length ? ' · ' + r.profile.assets.length + ' 只证券' : ''} · ${esc(conciseTime(r.cutoff))} 截止 · <span id="refresh-state">${esc(historyPinned || r.id !== state.report.id ? '历史快照' : r.mode.includes('历史') ? r.mode : r.run?.validated_events ? r.mode : (state.auto_refresh ? '按来源自动更新' : '手动更新'))}</span>`,
+      generateButton(),
     ) +
-    (state.job.status === "running"
-      ? `<div class="banner job" role="status">${esc(state.job.message)} · 已保存的报告仍可阅读</div>`
+    (state.job.status === "running" && state.job.kind !== 'automatic'
+      ? `<div class="banner job" role="status">${esc(state.job.message)}</div>`
       : "") +
-    calendarView() +
-    `<section id="day-events" tabindex="-1"><div class="sectionhead"><h2>${selected ? selected.replaceAll("-", "/") + " 的事件" : "当前日历事件"}</h2><div class="actions"><span class="small muted">${calendarLoading ? "读取中" : list.length + " 项"}</span>${calendarSelection ? '<button class="textbutton" data-action="calendar-clear">查看当前范围</button>' : ""}</div></div><div class="panel">${calendarLoading ? '<p class="muted">正在读取日程…</p>' : calendarError ? '<p class="muted">日历暂未读取成功，请重试。</p>' : list.length ? eventRows(list) : '<p class="empty-text">该日期范围没有已保存事件，不代表没有宏观事件发生。</p>'}</div></section>
-  <div class="sectionhead"><h2>本期重点解读</h2><div class="actions"><span class="small muted">显示 ${showAllPriorities ? events.length : Math.min(3,events.length)} / ${events.length} 项 · 按关注资产关联排序</span>${events.length > 3 ? `<button class="textbutton" data-action="toggle-priorities" aria-expanded="${showAllPriorities}">${showAllPriorities ? '收起' : '展开全部'}</button>` : ''}</div></div>
-  <div class="priorities">${events
-    .slice(0, showAllPriorities ? events.length : 3)
-    .map(
-      (e) =>
-        `<article class="priority"><div>${pill(UI.country(e.country), "gray")} ${pill(e.display_phase || e.phase)}</div><h3>${esc(e.title)}</h3><p>${esc(e.card_summary || shortSummary(e.analysis.summary))}</p><p class="small muted">关联主题（标签匹配）：${esc([...new Set((e.matches || []).flatMap(a => a.factors || []))].join('、') || '暂无明确主题')}</p><div class="card-bottom">${tags([...new Set(e.matches.map((a) => a.name))])}<button class="textbutton" data-event="${esc(e.id)}">传导路径与证据 →</button></div></article>`,
-    )
-    .join("") || '<div class="panel"><p class="empty-text">该报告窗口暂无与组合匹配的已保存事件。可切换日期浏览已有资料，或更新本期周报。</p></div>'}</div>
-  <section id="report-assets" aria-labelledby="report-assets-title"><div class="sectionhead"><h2 id="report-assets-title">本期关注资产</h2><span class="small muted">证券与房产 · 保存时的关注快照</span></div><div class="columns"><section><div class="sectionhead"><h2>本期关注资产组合</h2><button class="textbutton" data-view="assets">编辑关注资产 →</button></div><div class="panel asset-summary">${r.profile.assets.map((a) => `<div class="assetmini"><div>${esc(a.name)}<small>${esc(a.id)} · ${esc(a.currency)}</small></div><span class="small muted">${esc({ A: "A 股", HK: "港股", US: "美股" }[a.market])}</span></div>`).join("")}</div>${Housing.reportPanel(r.housing)}<div class="feedback"><span>这份周报对你有帮助吗？</span><button data-rating="useful">有用</button><button data-rating="irrelevant">关联偏弱</button><button data-rating="wrong">有事实错误</button></div></section><aside><div class="sectionhead"><h2>汇率背景</h2>${pill("延迟数据", "gray")}</div>${fxPanel(r.fx)}</aside></div></section>
-  <section class="banner boundary"><h2>数据边界</h2><ul>${r.warnings.map((w) => `<li>${esc(w.replace("当前为示例关注组合；宏观暴露标签需你确认。", "当前为示例关注组合；资产关联为初步研究假设。"))}</li>`).join("")}</ul><p>日历读取本地已保存资料，覆盖范围有限；资产关联属于研究假设，不代表经核实的公司业务暴露。</p></section>`
+    (pinned ? "" : !state.demo_mode && r.mode.includes("历史") ?
+      '<div class="panel first-research"><h2>从第一份本机资料开始</h2><p>目前显示历史样例。保存关注资产并更新资讯后，就能按日、月、年研究。</p><button data-view="assets">选择关注资产</button> <a href="/guide.html#start" target="_blank" rel="noopener">查看操作指南</a></div>'
+      : '<section id="briefing" data-raw class="panel" aria-label="跨事件研究"></section>') +
+    homeNav() +
+    `<div data-section-panel="feed" ${homeSection==="feed"?"":"hidden"}>${recommendationFeed(events)}</div>
+    <div data-section-panel="calendar" ${homeSection==="calendar"?"":"hidden"}>${calendarView()}${diary()}</div>
+    <div data-section-panel="portfolio" ${homeSection==="portfolio"?"":"hidden"}><section id="report-assets" aria-labelledby="report-assets-title"><div class="sectionhead"><h2 id="report-assets-title">本期关注资产</h2><span class="small muted">证券与房产 · 保存时的关注快照</span></div><div class="columns"><section><div class="sectionhead"><h2>本期关注资产组合</h2><button class="textbutton" data-view="assets">编辑关注资产 →</button></div><div class="panel asset-summary">${r.profile.assets.map((a) => `<div class="assetmini"><div>${esc(a.name)}<small>${esc(a.id)} · ${esc(a.currency)}</small></div><span class="small muted">${esc({ A: "A 股", HK: "港股", US: "美股" }[a.market])}</span></div>`).join("") || `<p class="small muted empty-assets">${r.profile.selection_mode==='cash'?'当前关注续存利息、购买力和换汇成本。':'当前浏览市场概览，可随时添加关注证券。'}</p>`}</div>${Housing.reportPanel(r.housing)}<div class="feedback"><span>这份周报对你有帮助吗？</span><button data-rating="useful">有用</button><button data-rating="irrelevant">关联偏弱</button><button data-rating="wrong">有事实错误</button></div></section><aside><div class="sectionhead"><h2>汇率背景</h2>${pill("延迟数据", "gray")}</div>${fxPanel(r.fx)}</aside></div></section>
+  </div><details class="boundary"><summary>数据范围与缺口</summary><ul>${r.warnings.map((w) => `<li>${esc(w.replace("当前为示例关注组合；宏观暴露标签需你确认。", "当前为示例关注组合；资产关联为初步研究假设。"))}</li>`).join("")}</ul></details>`
   );
 }
 function fxPanel(fx) {
@@ -206,7 +312,7 @@ function fxPanel(fx) {
     .map((n) => {
       const first = a[a.length - 1 - n];
       return first
-        ? `<div><strong>${pct(last.value / first.value - 1)}</strong><small>${n} 个观测间隔</small><small>${esc(first.date.replaceAll("-", "/"))} → ${esc(last.date.replaceAll("-", "/"))}</small><small>人民币${last.value > first.value ? "贬值" : last.value < first.value ? "升值" : "持平"}</small></div>`
+        ? `<div><strong>${changeText(last.value / first.value - 1,pct(last.value / first.value - 1))}</strong><small>${n} 个观测间隔</small><small>${esc(first.date.replaceAll("-", "/"))} → ${esc(last.date.replaceAll("-", "/"))}</small><small>${changeText(first.value-last.value,'人民币'+(last.value > first.value ? '贬值' : last.value < first.value ? '升值' : '持平'))}</small></div>`
         : "";
     })
     .join(
@@ -215,7 +321,7 @@ function fxPanel(fx) {
 }
 function selectedAsset(a) {
   const mode=draft.selection_mode || 'all';
-  return mode==='all'||mode===a.market||(mode==='custom'&&(draft.selected_ids||[]).includes(a.id));
+  return mode==='all'||mode===a.market||(mode==='custom'&&(checkedAssets.get(a) ?? (draft.selected_ids||[]).includes(a.id)));
 }
 function assetsView() {
   if (!draft) draft = structuredClone(state.profile);
@@ -226,20 +332,26 @@ function assetsView() {
   draft.horizon=oldHorizon[draft.horizon]||draft.horizon||'lt30';
   const custom=draft.selection_mode==='custom';
   const selected=draft.assets.filter(selectedAsset).length;
-  return head('你的关注资产','管理关注池并选择本期组合；持仓金额和权重仅保存在本机。',
+  return head('关注组合','选择本期要看的证券。金额和权重保存在本机。',
     `<button data-action="add-asset" ${savingAssets?'disabled':''}>＋ 添加证券</button><button class="primary" data-action="save-assets" ${savingAssets?'disabled aria-busy="true"':''}>${savingAssets?'正在保存并刷新…':'保存组合'}</button>`) +
-    `<section class="panel"><div class="sectionhead"><h2>自定义关注组合</h2><span class="small muted" id="selection-count">已选 ${selected} / ${draft.assets.length} 只</span></div><div class="formgrid">
+    `<section class="panel portfolio-controls"><div class="sectionhead"><h2>自定义关注组合</h2><span class="small muted" id="selection-count">已选 ${selected} / ${draft.assets.length} 只</span></div><div class="formgrid">
     <label>记账币种<select id="base_currency">${['CNY','HKD','USD'].map(x=>`<option ${draft.base_currency===x?'selected':''}>${x}</option>`).join('')}</select></label>
     <label>关注期限<select id="horizon">${horizons.map(([v,n])=>`<option value="${v}" ${draft.horizon===v?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
-    <label>资产组合<select id="selection-mode">${[['all','全部资产'],['A','A股市场'],['HK','港股市场'],['US','美股市场'],['custom','自定义组合']].map(([v,n])=>`<option value="${v}" ${draft.selection_mode===v?'selected':''}>${n}</option>`).join('')}</select></label></div>
-    <p class="small muted">${custom?'勾选下方标的加入本期组合，至少选择一只。':'按所选市场自动选入；切换自定义组合可逐只勾选。'}未选标的仍保留在关注池。保存后刷新本地重点解读；更新周报可生成模型解读。</p></section>`+
-    `<section class="panel asset-filters"><label>查找关注资产<input id="asset-query" value="${esc(assetQuery)}" placeholder="证券代码、名称、市场或行业" maxlength="140"></label><label class="asset-check"><input id="asset-only-selected" type="checkbox" ${onlySelected?'checked':''}> 仅看已选</label><span class="small muted" id="asset-filter-count" role="status"></span></section>`+
-    draft.assets.map((a,i)=>`<section class="panel assetedit ${selectedAsset(a)?'':'asset-unselected'}" data-asset-index="${i}"><div class="assethead"><h2>${esc(a.name||'新证券')}</h2><label class="asset-check"><input type="checkbox" data-select-asset="${i}" aria-label="纳入组合：${esc(a.name||a.id||'新证券')}" ${selectedAsset(a)?'checked':''} ${custom?'':'disabled'}> 纳入组合</label></div><div class="formgrid">
-    ${[['id','证券代码'],['name','名称'],['industry','行业（选填）']].map(([k,n])=>`<label>${n}<input data-field="${k}" value="${esc(a[k])}" maxlength="140" ${k==='id'&&state.profile.assets.some(x=>x.id===a.id)?'readonly':''}></label>`).join('')}
+    <label>资产组合<select id="selection-mode">${[['all','全部资产'],['A','A股市场'],['HK','港股市场'],['US','美股市场'],['custom','自定义组合'],['cash','现金观望'],['general','市场概览']].map(([v,n])=>`<option value="${v}" ${draft.selection_mode===v?'selected':''}>${n}</option>`).join('')}</select></label>
+    <label>优先主题（选填）<select id="feed-topic">${['','中国利率','中国需求','美元利率','人民币汇率','风险偏好'].map(x=>`<option value="${x}" ${draft.topic===x?'selected':''}>${x||'暂无偏好'}</option>`).join('')}</select></label></div>
+    <p class="small muted">${['cash','general'].includes(draft.selection_mode)?'当前按此视角阅读，无需选择证券。':custom?'勾选下方标的加入本期组合，至少选择一只。':'按所选市场自动选入；切换自定义组合可逐只勾选。'}编辑美股可指定主要经营市场。保存后按本地资料重排，未选证券保留在关注池。</p></section>`+
+    `<section class="panel asset-list" aria-label="关注池"><div class="asset-filters"><label>查找关注资产<input id="asset-query" value="${esc(assetQuery)}" placeholder="证券代码、名称、市场或行业" maxlength="140"></label><label class="asset-check"><input id="asset-only-selected" type="checkbox" ${onlySelected?'checked':''}> 仅看已选</label><span class="small muted" id="asset-filter-count" role="status"></span></div>`+
+    draft.assets.map((a,i)=>`<section class="panel assetedit ${selectedAsset(a)?'':'asset-unselected'}" data-asset-index="${i}"><div class="assethead"><div class="asset-label"><h2>${esc(a.name||'新证券')}</h2><span class="small muted">${esc(a.id)} · ${esc(a.position==='held' || (!a.position && (a.holding || a.weight))?'持有':'关注')}</span><span class="small muted">${esc([a.industry,a.holding!=null?Number(a.holding).toLocaleString('zh-CN')+' '+a.currency:null,a.weight!=null?a.weight+'%':null].filter(Boolean).join(' · '))}</span></div><label class="asset-check"><input type="checkbox" data-select-asset="${i}" aria-label="纳入组合：${esc(a.name||a.id||'新证券')}" ${selectedAsset(a)?'checked':''} ${custom?'':'disabled'}> 纳入组合</label><button class="textbutton" data-edit-asset="${i}" aria-controls="asset-fields-${i}" aria-expanded="${expandedAssets.has(a)}">${expandedAssets.has(a)?'收起':'编辑'}</button></div><div class="formgrid" id="asset-fields-${i}" ${expandedAssets.has(a)?'':'hidden'}>
+    ${[['id','证券代码'],['name','名称'],['industry','行业（选填）']].map(([k,n])=>`<label>${n}<input data-field="${k}" value="${esc(a[k])}" maxlength="${k==='industry'?1000:149}" ${k==='id'&&!newAssets.has(a)?'readonly':''}></label>`).join('')}
     <label>市场<select data-field="market">${[['A','A股'],['HK','港股'],['US','美股']].map(([v,n])=>`<option value="${v}" ${a.market===v?'selected':''}>${n}</option>`).join('')}</select></label>
+    ${a.market==='US'?`<label>主要经营市场<select data-field="business_market" aria-label="主要经营市场">
+      <option value="">自动判断${(state.china_listings || []).includes(a.id)?' · 中概股':''}</option>
+      <option value="CN" ${a.business_market==='CN'?'selected':''}>中国为主 · 中外各 3 位</option>
+      <option value="other" ${a.business_market==='other'?'selected':''}>其他 · 按上市地</option></select></label>`:''}
+    <label>资产关系<select data-field="position">${[['watch','仅关注'],['held','实际持有']].map(([v,n])=>`<option value="${v}" ${(a.position || (a.holding || a.weight ? 'held' : 'watch'))===v?'selected':''}>${n}</option>`).join('')}</select></label>
     <label>持仓金额（选填）<span class="unit-input"><input type="number" min="0" step="0.01" data-field="holding" value="${a.holding??''}" aria-label="${esc(a.name||'新证券')}持仓金额"><span data-holding-currency>${{A:'CNY',HK:'HKD',US:'USD'}[a.market]}</span></span></label>
     <label>权重（选填）<span class="unit-input"><input type="number" min="0" max="100" step="0.1" data-field="weight" value="${a.weight??''}" aria-label="${esc(a.name||'新证券')}权重"><span>%</span></span></label>
-    </div></section>`).join('');
+    </div><button class="remove-asset" data-remove-asset="${i}" aria-label="删除${esc(a.name || '新证券')}">删除</button></section>`).join('') + '</section>';
 }
 function filterAssets() {
   let visible = 0;
@@ -252,11 +364,13 @@ function filterAssets() {
   $('#asset-filter-count').textContent = `显示 ${visible} / ${draft.assets.length} 只；筛选不改变组合`;
 }
 document.addEventListener('input', e => {
+  if (e.target.matches('[data-field][aria-invalid]')) e.target.removeAttribute('aria-invalid');
   if (e.target.id === 'asset-query') { assetQuery = e.target.value; filterAssets(); }
 });
 function readDraft() {
   draft.base_currency=$('#base_currency').value;
   draft.horizon=$('#horizon').value;
+  draft.topic=$('#feed-topic').value;
   draft.selection_mode=$('#selection-mode').value;
   draft.example=false;
   draft.weight_scope='partial';
@@ -266,13 +380,50 @@ function readDraft() {
     el.querySelectorAll('[data-field]').forEach(input=>{
       a[input.dataset.field]=['weight','holding'].includes(input.dataset.field)?(input.value===''?null:Number(input.value)):input.value.trim();
     });
+    a.id = a.id.toUpperCase();
+    if (a.market !== 'US' || !a.business_market) delete a.business_market;
     a.currency={A:'CNY',HK:'HKD',US:'USD'}[a.market];
-    if(el.querySelector('[data-select-asset]').checked) selected.push(a.id);
+    checkedAssets.set(a, el.querySelector('[data-select-asset]').checked);
+    if(checkedAssets.get(a)) selected.push(a.id);
   });
-  if(draft.selection_mode==='custom') draft.selected_ids=selected;
+  draft.selected_ids=draft.selection_mode==='custom'?selected:[];
+}
+function validPortfolio() {
+  const inputError = [...document.querySelectorAll('#main [data-field]:invalid')].find(field => field.validity.badInput);
+  let issue = Display.portfolioIssue(draft.assets,draft.selection_mode,draft.selected_ids);
+  if (inputError) {
+    issue = {index:Number(inputError.closest('[data-asset-index]').dataset.assetIndex),
+             field:inputError.dataset.field, message:'请填写完整数字，或清空此项'};
+  }
+  if (!issue) return true;
+  let index = issue.index;
+  if (index === undefined) {
+    $('#selection-mode + .select-trigger')?.focus();
+    toast(issue.message);
+    return false;
+  }
+  if (issue.previous != null && !newAssets.has(draft.assets[index])) index = issue.previous;
+  const asset = draft.assets[index];
+  const card = $(`[data-asset-index="${index}"]`);
+  if (card.hidden) {
+    assetQuery = $('#asset-query').value = '';
+    onlySelected = $('#asset-only-selected').checked = false;
+    filterAssets();
+  }
+  expandedAssets.add(asset);
+  $(`#asset-fields-${index}`).hidden = false;
+  const toggle = card.querySelector('[data-edit-asset]');
+  toggle.setAttribute('aria-expanded','true');
+  toggle.textContent = '收起';
+  let field = card.querySelector(`[data-field="${issue.field}"]`);
+  if (field.readOnly) field = card.querySelector('[data-field=market] + .select-trigger');
+  field.setAttribute('aria-invalid','true');
+  field.focus();
+  toast((asset.name || '新证券')+' · '+issue.message);
+  return false;
 }
 function settingsView() {
-  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "deepseek" };
+  const settings = state.settings || { calendar_view: "week", glossary: true, llm_provider: "openai" };
   return (
     head(
       "系统设置",
@@ -290,126 +441,403 @@ function settingsView() {
       )
       .join(
         "",
-      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><dl><dt>解读模型</dt><dd>DeepSeek（deepseek-flash）</dd><dt>密钥状态</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">当前仅使用 DeepSeek 生成解读。配置状态不代表接口可用或余额充足。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向 DeepSeek 发送证券代码、名称、关联主题和事件摘要，不发送权重或持仓金额。</p><p class="small muted">日历切换与阅读设置不会触发模型调用。每日自动更新暂未开放。</p></section></div>`
+      )}</select></label><div class="setting-gap" role="presentation"></div><label class="setting-check"><input type="checkbox" id="setting-glossary" ${settings.glossary ? "checked" : ""}> 术语解释：悬停、聚焦或点击虚线词条查看释义</label><p class="small muted">设置保存在本机，重新打开后继续生效。</p></section><section class="panel"><h2>时间与外观</h2><dl><dt>系统时区</dt><dd>北京时间 (GMT+8)</dd><dt>时间格式</dt><dd>YYYY/MM/DD-HH:mm</dd><dt>界面主题</dt><dd>浅灰白 · 荔枝红</dd></dl></section><section class="panel"><h2>服务连接</h2><label>解读模型<select id="setting-provider">${[['openai','OpenAI · '+state.models.openai],['deepseek','DeepSeek · '+state.models.deepseek]].map(([v,n])=>`<option value="${v}" ${settings.llm_provider===v?'selected':''}>${n}</option>`).join('')}</select></label><dl><dt>OpenAI 密钥</dt><dd>${state.credentials.openai ? "已配置" : "未配置"}</dd><dt>DeepSeek 密钥</dt><dd>${state.credentials.deepseek ? "已配置" : "未配置"}</dd><dt>Tushare</dt><dd>${state.credentials.tushare ? "已配置" : "未配置"}</dd></dl><p class="small muted">保存后，下次生成使用所选服务。配置状态不代表接口可用或余额充足。密钥仅由本机后端读取，页面不展示密钥。</p></section><section class="panel"><h2>数据与隐私</h2><p>研究资料与关注资产保存在本机。生成解读时会向所选服务发送相关证券名称、关联主题和事件摘录。持有状态、金额、权重和复盘笔记仅保存在本机。投资赋能可选 OpenAI 网页检索，只按公开标题提取的关键词搜索。</p><div class="small muted"><label class="setting-check"><input id="setting-auto" type="checkbox" ${state.auto_refresh ? "checked" : ""} ${state.demo_mode ? "disabled" : ""}> 首页在前台时按来源自动更新</label>快讯每半小时核对，长篇约每两小时核对。政策、日程和行情按发布时段检查。切到后台或关闭页面后暂停，自动更新不调用模型。</div></section></div>`
   );
+}
+function snapshotRows() {
+  return state.history.map((r) => `<div class="historyrow"><div><h3>${esc(Display.dayKey(r.cutoff).replaceAll("-", "/"))} 周报</h3><span class="small muted">${esc(r.mode)} · ${r.event_count} 项 · 保存 ${date(r.created_at)} · ${esc(r.id.slice(0,8))}</span><p class="small muted">${esc(({all:'全部资产',A:'A股',HK:'港股',US:'美股',custom:'自定义组合',general:'市场概览',cash:'现金观望'})[r.selection_mode] || '组合快照')} · ${(r.asset_names || []).length} 只：${esc((r.asset_names || []).join('、'))}</p></div><div class="actions"><button data-report="${esc(r.id)}">打开快照</button><a href="/api/export?id=${esc(r.id)}">Markdown ↓</a></div></div>`).join("");
 }
 function historyView() {
   return (
     head(
       "留住当时的判断",
-      "报告内容和组合快照保存后不覆盖；历史回放只读取截止时刻前已有资料。",
+      "在复盘里跟踪自己的判断，打开快照可查看当时的资料和组合。",
     ) +
-    `<div class="panel"><div class="actions replay-controls"><label>回放截止时间（北京时间）<input id="replay-cutoff" type="datetime-local"></label><button data-action="replay">生成历史回放</button></div><p class="notice">已保存 ${state.feedback?.length || 0} 条评价。回放使用当前关注组合，不会补抓今天的数据；早于首次采集的时刻通常只有标记过的历史样例。</p></div><div class="panel">${state.history.map((r) => `<div class="historyrow"><div><h3>${esc(Display.dayKey(r.cutoff).replaceAll("-", "/"))} 周报</h3><span class="small muted">${esc(r.mode)} · ${r.event_count} 项 · 保存 ${date(r.created_at)} · ${esc(r.id.slice(0,8))}</span><p class="small muted">${esc(({all:'全部资产',A:'A股',HK:'港股',US:'美股',custom:'自定义组合'})[r.selection_mode] || '组合快照')} · ${(r.asset_names || []).length} 只：${esc((r.asset_names || []).join('、'))}</p></div><div class="actions"><button data-report="${esc(r.id)}">打开快照</button><a href="/api/export?id=${esc(r.id)}">Markdown ↓</a></div></div>`).join("")}</div>`
+    `<div id="investment-reviews" data-raw></div><div class="sectionhead"><h2>周报快照</h2><span class="small muted">每天保留一条自动快照入口，手动保存的记录逐条展示</span></div><div class="panel snapshot-panel"><details class="replay-opening"><summary>按截止时间回放</summary><div class="actions replay-controls"><label>回放截止时间（北京时间）<input id="replay-cutoff" type="datetime-local"></label><button data-action="replay" ${state.job.status==='running' ? 'disabled' : ''}>${state.job.kind==='replay' && state.job.status==='running' ? '正在生成…' : '生成历史回放'}</button></div><p class="notice">已保存 ${state.feedback?.length || 0} 条评价。回放沿用当前组合，只读取当时已取得的资料，不调用模型。</p></details><div id="snapshot-list">${snapshotRows()}</div></div>`
   );
+}
+function refreshSnapshots() {
+  // Updating the report list must leave review drafts, expanded rows and
+  // the datetime input alone, even if this tab did not start the check.
+  const list = $("#snapshot-list"), replay = $('[data-action="replay"]');
+  if (!list || !replay) return;
+  replay.disabled = state.job.status === "running";
+  replay.textContent = replay.disabled && state.job.kind === "replay" ? "正在生成…" : "生成历史回放";
+  const id = document.activeElement?.dataset.report;
+  list.innerHTML = snapshotRows();
+  present(list);
+  if (id) [...list.querySelectorAll("[data-report]")].find(b => b.dataset.report === id)?.focus({preventScroll:true});
 }
 function render() {
   hideTooltip();
   if (view === "report" && report) {
     if (calendarReportId !== report.id) resetCalendar();
-    void loadCalendar();
+    if (homeSection==="calendar") void loadCalendar();
   }
   document
     .querySelectorAll(".nav")
     .forEach((b) => {
-      const current = b.dataset.view === view;
+      const current = b.dataset.view === ({housing:"assets",catalog:"settings"}[view] || view);
       b.classList.toggle("active", current);
       if (current) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
     });
   $("#breadcrumb").textContent = names[view];
-  $("#main").innerHTML = {
-    housing: Housing.view,
-    catalog: Catalog.view,
+  $("#app-version").textContent = '荔观 MacroLichi · v' + state.version;
+  document.title = names[view] + ' · 荔观 MacroLichi';
+  $("#main").innerHTML = sectionNav() + ({
+    housing: ()=>Housing.view(!!state.demo_mode),
+    catalog: ()=>Catalog.view(!!state.demo_mode),
     report: reportView,
     assets: assetsView,
     settings: settingsView,
     history: historyView,
-  }[view]();
+  }[view]());
   if (state.demo_mode) {
     const banner = document.createElement('p');
     banner.className = 'notice';
     banner.setAttribute('role', 'status');
-    banner.textContent = '离线合成体验 · 固定样例日期 2026年9月 · 不连接模型或数据源 · 不是真实行情，请使用虚构金额。';
+    banner.textContent = '离线体验 · 2026 年 9 月合成样例。所有数据均为演示，不联网，请使用虚构金额。';
     $('#main').prepend(banner);
   }
   present($("#main"));
   UI.enhanceSelects($("#main"));
+  if (view === "report") void Briefing.mount($("#briefing"), report, !!state.demo_mode);
   if (view === "catalog") Catalog.mount($("#main"));
   if (view === "housing") Housing.mount($("#main"),api,async (saved)=>{
     if(saved) {state.report=report=saved.report;}
     await refresh(true);
   },toast);
   if (view === "assets") filterAssets();
+  if (view === "history") Investment.history($("#investment-reviews"));
 }
 function field(label, value) {
   return `<div><span>${label}</span><strong>${esc(value ?? "未提供")}</strong></div>`;
 }
 function detail(e) {
   selectedEvent = e;
-  $("#detail-body").innerHTML =
-    `<div class="dialoghead"><div><div class="small muted">事件档案 · ${esc(e.country)} · ${esc(e.analysis_status)}</div><h2 id="detail-title">${esc(e.title)}</h2></div><button data-action="close" aria-label="关闭事件详情">✕</button></div><div class="dialogcontent">${pill(e.display_phase || e.phase)} ${pill(e.fact_status, "gray")}<h4>事实与时间</h4><div class="facts">${field("官方日程", e.scheduled_at ? date(e.scheduled_at) : date(e.date))}${field("会期 / 生效时间", e.start_date ? e.start_date.replaceAll("-", "/") + " 至 " + e.date.replaceAll("-", "/") + "（来源当地日期）" : date(e.effective_at))}${field("公布时间", date(e.released_at))}${field("资料可得时间", date(e.known_at))}${field("实际值 / 单位", e.actual == null ? "未提供" : e.actual + " " + e.unit)}${field("数量 / 利率 / 到期量", (e.amount ?? "缺失") + " / " + (e.rate ?? "缺失") + " / " + (e.maturity ?? "缺失"))}${field("日程确认状态", e.timing_status || { minute: "精确到分钟", date: "仅日期", unknown: "待确认" }[e.precision] || "待确认")}${field("实际与预期差", e.surprise == null ? "不可计算" : e.surprise + " " + e.unit)}${field("统计期 / 口径", (e.reference || "未提供") + (e.basis ? " · " + e.basis : ""))}${field("预期类型 / 数值", e.forecast ? e.forecast.type + " · " + e.forecast.value : "无一致预期快照")}${field("预期来源 / 捕获时间", e.forecast ? e.forecast.source + " · " + date(e.forecast.captured_at) : "未提供")}</div><details data-raw><summary>查看来源正文（清洗版）</summary><div class="quote">${esc(e.quote_clean ?? e.quote)}</div><p class="small muted">已清理网页标签与工具文案；完整采集响应保存在本机，正文摘录不等于完整原文。</p></details><p class="small">${link(e.source_url, e.source_is_documentation ? e.source_name + ' · 接口说明（无原文链接）' : e.source_name)}</p><p class="small muted">${esc(e.source_note || "")}</p>${e.conflicting_sources ? `<h4>冲突来源</h4>${e.conflicting_sources.map((s) => `<p>${link(s.source_url, s.source_name || "来源")} · ${esc(s.quote)}</p>`).join("")}` : ""}<h4>与组合的关联依据</h4><p class="small muted">以下为证券标签与事件主题的交集，不代表公司业务已核验。</p>${e.matches.map(a => `<p class="small">${esc(a.name)}：${esc((a.factors || []).join("、") || "暂无明确主题")}</p>`).join("")}<h4>条件解读</h4><p class="small muted">分析证据强度：${esc(e.evidence_strength || "不足")} · ${esc(e.evidence_reason || "未经因果验证的条件框架")}${e.related_weight == null || report.profile.assets.some(a => e.matches.some(m => m.id===a.id) && a.weight == null) ? "" : " · 已录入关联权重 " + e.related_weight + "%（仅声明范围内；不同主题不可相加）"}</p><p>${esc(e.analysis.summary)}</p>${e.analysis.paths.map((p) => `<div class="path">${tags(p.asset_ids.map((id) => report.profile.assets.find((a) => a.id === id)?.name || id))}<div>${esc(p.mechanism)}</div><div class="counter">相反条件 · ${esc(p.counter)}</div></div>`).join("")}<h4>接下来观察</h4>${e.analysis.watch.map((w) => `<p>${esc(w)}</p>`).join("") || '<p class="muted">暂无专项观察条件。</p>'}<h4>公布后的市场观察</h4>${e.market_responses.length ? e.market_responses.map((p) => `<p class="small">${esc(p.asset_id)} · ${esc(p.from)} → ${esc(p.to)} · ${pct(p.change)} · ${esc(p.adjustment)}<br>${p.source_url ? link(p.source_url, p.source_name || "行情来源") : ""}<br><span class="muted">${esc(p.note)}</span></p>`).join("") : '<p class="muted small">等待可得、口径一致的事件前后收盘数据。港股原始价格未通过除权校验时不计算变化。</p>'}${
-      report.events.some((x) => x.id === e.id)
-        ? `<div class="feedback"><span>评价这张卡片</span>${[
-            ["useful", "有用"],
-            ["irrelevant", "关联偏弱"],
-            ["wrong", "需核验"],
-          ]
-            .map(
-              ([v, n]) =>
-                `<button data-rating="${v}" data-feedback-event="${esc(e.id)}">${n}</button>`,
-            )
-            .join("")}</div>`
-        : ""
-    }<h4>版本轨迹 · ${e.versions.length} 个</h4>${e.versions.map((v) => `<details><summary class="small">${date(v.known_at)} · ${esc(v.fact_status)} · ${esc(v.version.slice(0, 8))}</summary><pre data-raw>${esc(JSON.stringify(v, null, 2))}</pre></details>`).join("")}<div class="notice">关联依据由系统根据已保存的证券资料或市场生成，仅作研究假设；尚未识别的同公司跨市场证券可能重复计入。</div><button data-action="generate">↻ 更新来源与本期周报</button></div>`;
+  hideTooltip();
+  const interactive = Investment.available(e, report, state, historyPinned);
+  const source = e.source_is_documentation ? e.source_name + ' · 接口说明' : e.source_name;
+  $("#detail-body").innerHTML = `
+    <div class="dialoghead"><div><div class="small muted">${esc(e.display_phase || e.phase)} · ${esc(e.fact_status)}</div><h2 id="detail-title">${esc(e.title)}</h2><div class="reader-sync" role="status" data-raw hidden></div></div>${Reader.menu(e)}</div>
+    <div class="dialogcontent"><div class="reader-primary"><section class="detail-source"><p>${link(e.source_url,source)}${e.corpus ? ' · 经 Tushare 转引' : ''}${e.corpus?.flags?.includes('derived_title') ? ' · 标题取自正文' : ''}</p><div class="source-layout">${Investment.quote(e.quote_clean || e.quote, interactive)}</div>${e.corpus?.truncated ? '<p class="small muted">此处为正文节选，完整资料保存在本地。</p>' : ''}${e.also_reported_by?.length ? `<p class="small muted">同题报道 · ${esc(e.also_reported_by.join('、'))}</p>` : ''}</section>
+    <div class="facts detail-times">${field("公布时间", e.released_at ? date(e.released_at) : e.phase==='已公布' && e.date ? date(e.date) : '暂无公布记录')}${field("资料可得时间",date(e.known_at))}</div>
+    ${(e.repo_changes || []).map(change => `<p>${esc(change.term)}逆回购${esc(change.basis)} · ${esc(change.prior_rate)}% → ${esc(change.rate)}%（${change.bp>0?'+':''}${esc(change.bp)} 个基点） · ${link(change.prior_url,change.prior_date+' 对照公告')}</p>`).join('')}
+    ${e.lpr_check ? `<p class="lpr-check">两档报价与${link(e.lpr_check.source_url,e.lpr_check.source_name)}一致 · ${esc(e.lpr_check.quote)}<br><span class="small muted">本机取得官方报价 · ${esc(date(e.lpr_check.known_at))}</span></p>` : ''}
+    ${(e.conflicting_sources || []).map(s => `<p>冲突来源 · ${link(s.source_url,s.source_name)} · ${esc(s.quote)}</p>`).join('')}
+    ${interactive ? '<section id="investment" data-raw aria-label="投资赋能"></section>' :
+      `<p class="reader-note">${esc(Reader.reason(e, report, state, historyPinned))}</p>`}
+    </div><div class="reader-supplement" hidden></div></div>`;
   present($("#detail-body"));
+  $("#detail").classList.toggle('has-investment', interactive);
   if (!$("#detail").open) $("#detail").showModal();
-}
-async function polling() {
-  clearTimeout(timer);
-  try {
-    state.job = await api('job');
-    pollFailures = 0;
-    const banner = $('.banner.job');
-    if (banner) banner.textContent = state.job.message + ' · 已保存的报告仍可阅读';
-    if (state.job.status === 'running') timer = setTimeout(polling, 2000);
-    else {
-      // Keep retrying the final state refresh even if the job already ended.
-      await refresh(view === 'report');
-      if (view === 'report' || view === 'history') render();
-      toast(state.job.message);
-    }
-  } catch (e) {
-    pollFailures++;
-    if (pollFailures === 1) toast(e.message + '；页面将自动重试任务状态');
-    const banner = $('.banner.job');
-    if (banner) banner.textContent = '连接暂时中断，正在重试；已有报告仍可阅读';
-    timer = setTimeout(polling, Math.min(10000, 2000 * pollFailures));
+  $("#detail").scrollTop = 0;
+  Reader.mount($("#detail"), e, report);
+  Article.mount($("#detail .source-layout"), report, e);
+  if (interactive) {
+    const root = $("#investment");
+    Investment.mount(root, report, e, readerChanged).then(() => {
+      // A prior read-only context request may have finished after a refresh.
+      if (root.isConnected && root.querySelector(".method-grid") && root.dataset.archived)
+        void reconcileReader();
+    });
   }
 }
-let starting = false;
-async function start(body = {}) {
-  if (starting || state.job.status === 'running') return;
+let starting = false, checking = false, historyPinned = false, lastAutoAttempt = 0;
+
+// Keep the chosen date, expanded list and the visible article anchored while
+// replacing a live list. An explicitly opened history entry never follows it.
+function renderInPlace() {
+  const focus = document.activeElement;
+  const focusedEvent = focus?.dataset.event;
+  const calendarFocus = focus?.closest(".calendar") && focus;
+  const anchor = [...document.querySelectorAll(".feed-row,.calendar,#day-events,#report-assets")]
+    .find(el => el.getBoundingClientRect().bottom > 85 && el.getBoundingClientRect().top < innerHeight);
+  const top = anchor?.getBoundingClientRect().top;
+  const id = anchor?.querySelector(".feed-title")?.dataset.event;
+  const selector = anchor?.id ? "#" + anchor.id : anchor?.matches(".calendar") ? ".calendar" : null;
+  render();
+  const findEvent = key => [...document.querySelectorAll("#main [data-event]")].find(b => b.dataset.event === key);
+  if (anchor) {
+    const replacement = id ? findEvent(id)?.closest(".feed-row") : selector && $(selector);
+    if (replacement) window.scrollBy({top:replacement.getBoundingClientRect().top - top, behavior:"instant"});
+  }
+  if ($("dialog[open]")) return;
+  if (focusedEvent) {
+    const candidates = [...document.querySelectorAll("#main [data-event]")];
+    const match = candidates.find(b => b.dataset.event === focusedEvent && b.className === focus.className);
+    (match || findEvent(focusedEvent))?.focus({preventScroll:true});
+  } else if (calendarFocus) {
+    const match = [...document.querySelectorAll(".calendar button,.calendar input")].find(b =>
+      b.id === calendarFocus.id && JSON.stringify(b.dataset) === JSON.stringify(calendarFocus.dataset));
+    match?.focus({preventScroll:true});
+  }
+}
+
+function applyLatest() {
+  if (historyPinned || view !== "report" || !report || report.id === state.report.id) return false;
+  const oldDay = Display.dayKey(report.cutoff);
+  const expanded = expandedCalendar === diaryKey();
+  report = state.report;
+  if (!calendarSelection && calendarAnchor === oldDay) calendarAnchor = Display.dayKey(report.cutoff);
+  calendarReportId = report.id;
+  expandedCalendar = expanded ? diaryKey() : null;
+  calendarKey = null;
+  renderInPlace();
+  return true;
+}
+
+// Do not replace a source, a paid answer or an unsaved choice under the reader.
+// If the same event is still available, offer that exact ID, never its old rank.
+async function reconcileReader(opening = false) {
+  const dialog = $("#detail");
+  if (!dialog.open || historyPinned || view !== "report") return false;
+  const notice = dialog.querySelector(".reader-sync");
+  const latest = state.report, original = selectedEvent;
+  if (!notice || report.id === latest.id || !original) return false;
+  const active = () => notice.isConnected && dialog.open && state.report.id === latest.id &&
+    !historyPinned && view === "report" && original === selectedEvent;
+  const root = $("#investment");
+  if (root) Investment.freeze(root);
+  let next = latest.events.find(e => e.id === original.id);
+  notice.hidden = false;
+  notice.textContent = "列表已更新，关闭详情后自动切换。";
+  if (!next && original.calendar_date) {
+    const day = original.calendar_date;
+    try {
+      const entries = await api("calendar?" + new URLSearchParams({report_id:latest.id,start:day,end:day}));
+      next = entries.events.find(e => e.id === original.id);
+    } catch { /* Keep this dated event intact until the user returns to the calendar. */ }
+  }
+  if (!active()) return false;
+  if (!next) {
+    notice.textContent = "这条资料已不在最新列表中，暂停新解读。关闭详情后自动切换。";
+    if (opening && root) root.innerHTML = '<p class="reader-note">已保留原文和当时的资料，本条暂停生成。</p>';
+    return true;
+  }
+  function reopen() {
+    if (!active()) return;
+    applyLatest();
+    detail(next);
+    const message = dialog.querySelector(".reader-sync");
+    message.hidden = false;
+    message.textContent = "已对齐本期同一事件 · " + conciseTime(report.cutoff) + " 截止";
+  }
+  if (opening && !dialog.querySelector(".reader-primary").hidden) {
+    reopen();
+    return true;
+  }
+  if (root && Investment.available(next, latest, state) && Reader.unchanged(report, latest, original, next)) {
+    try {
+      if (await Investment.follow(root, latest, next, active) && active()) {
+        notice.textContent = "本条内容未变，选卡按 " + conciseTime(latest.cutoff) + " 的资料解读。关闭后列表自动更新。";
+        return true;
+      }
+    } catch { /* No retry or model call. The current text stays readable. */ }
+  }
+  if (active()) {
+    notice.textContent = "已保留当前内容。新解读需切到本期，关闭后列表自动更新。";
+    const button = document.createElement("button");
+    button.className = "textbutton";
+    button.textContent = "打开本期同一事件";
+    button.onclick = reopen;
+    notice.append(button);
+  }
+  return true;
+}
+
+async function readerChanged(root, opening = false) {
+  try {
+    await refresh(false);
+    if (!root.isConnected || !$("#detail").open || historyPinned) {
+      syncVisibleReport();
+      return false;
+    }
+    return await reconcileReader(opening);
+  } catch { return false; }
+}
+
+function syncVisibleReport() {
+  if (view !== "report" || historyPinned || report.id === state.report.id) return false;
+  if ($("#period-detail").open) Briefing.stale();
+  else if ($("#detail").open) void reconcileReader();
+  else applyLatest();
+  return true;
+}
+$("#period-detail").addEventListener("close", () => {
+  if ($("#period-detail").open) return;
+  $("#period-detail").replaceChildren();
+  applyLatest();
+  void checkUpdates(true);
+});
+$("#detail").addEventListener("close", () => {
+  if ($("#detail").open) return;
+  selectedEvent = null;
+  applyLatest();
+  void checkUpdates(true);
+});
+function automaticBusy(value) {
+  if (view !== 'report') return;
+  const update = $('[data-action="refresh-data"]');
+  const generate = $('[data-action="generate"]');
+  if (update) {
+    update.disabled = value;
+    update.textContent = value ? '正在更新…' : '更新资讯';
+  }
+  if (generate) generate.disabled = value;
+}
+// One outstanding timer or read, regardless of how the job was discovered.
+function watchJob(delay) {
+  if (timer == null) timer = setTimeout(polling, delay);
+}
+async function polling() {
+  let retry = false;
+  try {
+    const active = await api('job');
+    state.job = active;
+    pollFailures = 0;
+    const banner = $('.banner.job');
+    if (banner) banner.textContent = active.message;
+    if (active.status === 'running') return;
+    await refresh(false);
+    // Another window may already have started the next update.
+    if (state.job.status === 'running') { automaticBusy(true); return; }
+    if (active.kind === 'automatic') automaticBusy(false);
+    if (active.kind === 'replay' && active.status === 'done' && view === 'history') {
+      const replay = await api('report?id=' + encodeURIComponent(active.report_id));
+      if (view === 'history') {
+        historyPinned = true;
+        report = replay;
+        view = 'report';
+        history.replaceState(null,'',location.pathname);
+        window.scrollTo({top:0, behavior:'instant'});
+      }
+    } else if (view === 'report') {
+      const replaced = syncVisibleReport();
+      if ((!replaced || $("#detail").open) && active.kind !== 'automatic') renderInPlace();
+      if (active.kind !== 'automatic' || active.status === 'error') toast(active.message);
+      return;
+    }
+    if (view === 'report') render();
+    else if (view === 'history') refreshSnapshots();
+    if (active.kind !== 'automatic' || active.status === 'error') toast(active.message);
+  } catch (e) {
+    pollFailures++;
+    if (pollFailures === 1) toast('连接中断，正在重新读取更新状态');
+    const banner = $('.banner.job');
+    if (banner) banner.textContent = '连接暂时中断，自动重试中';
+    retry = true;
+  } finally {
+    timer = null;
+    if (retry) watchJob(Math.min(15000, 2000 * pollFailures));
+    else if (state.job.status === 'running') watchJob(1600);
+  }
+}
+async function start(body = {}, path = 'generate') {
+  if (starting || state.job.status === 'running') {
+    if (!body.automatic) toast('正在更新资料，请稍后再试');
+    return;
+  }
   starting = true;
   try {
-    state.job = await api('generate', body);
-    render();
-    timer = setTimeout(polling, 1500);
+    const job = await api(path, body);
+    if (job.status === 'idle') {
+      const b = $('#refresh-state');
+      if (body.automatic && b?.textContent.startsWith('暂时离线')) b.textContent = '按来源自动更新';
+      return;
+    }
+    state.job = job;
+    if (job.kind === 'automatic') automaticBusy(true);
+    if (!body.automatic && ['report','history'].includes(view)) render();
+    watchJob(1200);
   } finally { starting = false; }
 }
+async function checkUpdates(localOnly = false) {
+  if (!state || state.demo_mode || document.hidden || view !== 'report' || historyPinned ||
+      savingAssets || starting || checking || state.job.status === 'running') return;
+  checking = true;
+  try {
+    // Other windows can edit the portfolio or finish a job while this tab is hidden.
+    // Reading the pointer never contacts a provider, even with auto-refresh off.
+    const current = await api('current');
+    if (historyPinned || view !== 'report' || savingAssets || starting || state.job.status === 'running') return;
+    if ((current.report_id && current.report_id !== state.report.id) ||
+        current.auto_refresh !== state.auto_refresh) {
+      const changedPreference = current.auto_refresh !== state.auto_refresh;
+      await refresh(false);
+      if (!syncVisibleReport() && changedPreference && view === "report" && !historyPinned)
+        renderInPlace();
+      if (historyPinned || view !== 'report' || savingAssets || starting) return;
+    }
+    if (current.job.status === 'running' || state.job.status === 'running') {
+      state.job = state.job.status === 'running' ? state.job : current.job;
+      automaticBusy(true);
+      watchJob(0);
+      return;
+    }
+    if (!localOnly && state.auto_refresh && !document.hidden && !$("#detail").open && !$("#period-detail").open &&
+        Date.now() - lastAutoAttempt >= 40000) {
+      lastAutoAttempt = Date.now();
+      await start({automatic:true}, 'refresh');
+    }
+  } catch {
+    const b = $('#refresh-state');
+    if (b) b.textContent = '暂时离线 · 显示已保存内容';
+  } finally { checking = false; }
+}
+window.setInterval(checkUpdates, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkUpdates(); });
+window.addEventListener('online', () => { lastAutoAttempt = 0; void checkUpdates(); });
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  const actions = $(".report-actions[open]");
+  if (actions) {
+    actions.open = false;
+    actions.querySelector("summary").focus();
+  }
+});
 document.addEventListener("click", async (ev) => {
+  const actions = $(".report-actions[open]");
+  if (actions && (!actions.contains(ev.target) || ev.target.closest("button,a"))) actions.open = false;
   const b = ev.target.closest("button,[data-view],[data-term]");
   if (!b) return;
   try {
     if (savingAssets) { toast('正在保存组合并刷新首页，请稍候'); return; }
-    if (b.dataset.term) {
-      showTerm(b.dataset.term);
+    if (b.hasAttribute('data-edit-asset')) {
+      const fields = document.getElementById(b.getAttribute('aria-controls'));
+      fields.hidden = !fields.hidden;
+      const asset = draft.assets[Number(b.dataset.editAsset)];
+      if (fields.hidden) expandedAssets.delete(asset);
+      else expandedAssets.add(asset);
+      b.setAttribute('aria-expanded', String(!fields.hidden));
+      b.textContent = fields.hidden ? '编辑' : '收起';
       return;
     }
+    if (b.hasAttribute('data-remove-asset')) {
+      readDraft();
+      const [removed] = draft.assets.splice(Number(b.dataset.removeAsset), 1);
+      if (!newAssets.has(removed) && state.profile.assets.some(a=>a.id===removed.id)) {
+        draft.removed_ids = [...new Set([...(draft.removed_ids || []), removed.id])];
+      }
+      draft.selected_ids = draft.selected_ids.filter(id=>id!==removed.id);
+      if (!draft.assets.some(selectedAsset)) draft.selection_mode = 'general';
+      render();
+      toast('已从草稿移除，保存组合后生效');
+      return;
+    }
+    if (b.dataset.term) {
+      if (!b.closest("#detail")) showTerm(b.dataset.term);
+      return;
+    }
+    if (b.dataset.calendarMode || b.dataset.calendarDay || b.dataset.calendarStep ||
+        b.dataset.calendarBound || b.dataset.action?.startsWith("calendar-")) expandedCalendar = null;
     if (b.dataset.calendarMode) {
       if (calendarSelection) calendarAnchor = calendarSelection;
       calendarMode = b.dataset.calendarMode;
       calendarSelection = null;
-      render();
+      updateCalendar();
       return;
     }
     if (b.dataset.calendarBound) {
@@ -417,7 +845,7 @@ document.addEventListener("click", async (ev) => {
       if (target) {
         calendarAnchor = target;
         calendarSelection = target;
-        render();
+        updateCalendar();
       }
       return;
     }
@@ -431,22 +859,29 @@ document.addEventListener("click", async (ev) => {
               n * (calendarMode === "week" ? 7 : 1),
             );
       calendarSelection = null;
-      render();
+      updateCalendar();
       return;
     }
     if (b.dataset.calendarDay) {
       calendarSelection = b.dataset.calendarDay;
-      render();
+      updateCalendar();
       $("#day-events").focus({ preventScroll: true });
       $("#day-events").scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (b.dataset.section) {
+      homeSection=b.dataset.section;
+      if (homeSection==="calendar") updateCalendar();
+      document.querySelectorAll("[data-section]").forEach(el=>el.setAttribute("aria-pressed",String(el===b)));
+      document.querySelectorAll("[data-section-panel]").forEach(el=>{el.hidden=el.dataset.sectionPanel!==homeSection;});
       return;
     }
     if (b.dataset.view) {
       if (!state) { toast("正在读取本地资料，请稍候"); return; }
       if (view === "assets") readDraft();
       view = b.dataset.view;
-      history.replaceState(null,'', ['catalog','housing'].includes(view) ? '#'+view : location.pathname);
-      if (view === "report") report = state.report;
+      history.replaceState(null,'', view==='report' ? location.pathname : '#'+view);
+      if (view === "report") { report = state.report; historyPinned = false; homeSection="feed"; void checkUpdates(); }
       render();
       window.scrollTo({top:0, behavior:'instant'});
       $('#main').focus({preventScroll:true});
@@ -454,13 +889,17 @@ document.addEventListener("click", async (ev) => {
     }
     if (b.dataset.event) {
       detail(
-        calendarEvents().find((e) => e.id === b.dataset.event) ||
-          report.events.find((e) => e.id === b.dataset.event),
+        report.events.find((e) => e.id === b.dataset.event) ||
+          calendarEvents().find((e) => e.id === b.dataset.event),
       );
       return;
     }
     if (b.dataset.report) {
       report = await api("report?id=" + encodeURIComponent(b.dataset.report));
+      // Opening a snapshot is explicit even if it happens to still be current.
+      historyPinned = true;
+      homeSection = "feed";
+      history.replaceState(null,'', location.pathname);
       view = "report";
       render();
       window.scrollTo({top:0, behavior:'instant'});
@@ -474,22 +913,23 @@ document.addEventListener("click", async (ev) => {
         event_id: b.dataset.feedbackEvent || null,
       });
       await refresh(false);
+      syncVisibleReport();
       toast("评价已保存，用于四周使用复盘");
       return;
     }
     switch (b.dataset.action) {
       case "retry-load":
-        await refresh(); render(); if (state.job.status === 'running') polling();
+        await refresh(); render(); void checkUpdates();
+        break;
+      case "toggle-diary":
+        expandedCalendar = expandedCalendar === diaryKey() ? null : diaryKey();
+        updateCalendar();
+        $('[data-action="toggle-diary"]')?.focus({preventScroll:true});
+        if (!expandedCalendar) $("#day-events").scrollIntoView({block:'start'});
         break;
       case "toggle-priorities":
         showAllPriorities = !showAllPriorities; render();
         $('[data-action="toggle-priorities"]')?.focus({preventScroll:true});
-        break;
-      case "help":
-        $("#help").showModal();
-        break;
-      case "close-help":
-        $("#help").close();
         break;
       case "close-glossary":
         $("#glossary-dialog").close();
@@ -497,21 +937,22 @@ document.addEventListener("click", async (ev) => {
       case "calendar-today":
         calendarAnchor = Display.dayKey(new Date());
         calendarSelection = null;
-        render();
+        updateCalendar();
         break;
       case "calendar-clear":
         calendarSelection = null;
-        render();
+        updateCalendar();
         break;
       case "calendar-retry":
         calendarKey = null;
-        render();
+        updateCalendar();
         break;
       case "save-settings": {
         await api("settings", {
           calendar_view: $("#setting-calendar").value,
           glossary: $("#setting-glossary").checked,
-          llm_provider: "deepseek",
+          llm_provider: $("#setting-provider").value,
+          auto_refresh: $("#setting-auto").checked,
         });
         await refresh(false);
         calendarMode = state.settings.calendar_view;
@@ -522,11 +963,16 @@ document.addEventListener("click", async (ev) => {
       case "close":
         $("#detail").close();
         break;
+      case "refresh-data":
+        if (state.job.status === 'running') { toast('已有更新正在进行'); break; }
+        await start({}, 'refresh');
+        break;
       case "generate":
         await start();
         break;
       case "add-asset":
         readDraft();
+        if (draft.assets.some(a=>!a.id)) { validPortfolio(); break; }
         assetQuery = ''; onlySelected = false;
         if (draft.assets.length >= 50) throw Error("最多 50 个证券");
         draft.selected_ids=draft.assets.filter(selectedAsset).map(a=>a.id);
@@ -542,12 +988,16 @@ document.addEventListener("click", async (ev) => {
           holding: null,
           confirmed: false,
         });
+        checkedAssets.set(draft.assets[0],true);
+        newAssets.add(draft.assets[0]);
+        expandedAssets.add(draft.assets[0]);
         render();
         $('.assetedit input[data-field="id"]')?.focus();
         break;
       case "save-assets": {
         if (savingAssets) break;
         readDraft();
+        if (!validPortfolio()) break;
         savingAssets = true;
         // Freeze the form until the exact submitted portfolio/report returns.
         const controls = [...document.querySelectorAll('#main input, #main select, #main button')];
@@ -557,16 +1007,19 @@ document.addEventListener("click", async (ev) => {
         b.setAttribute('aria-busy', 'true');
         try {
           const saved = await api("profile", { ...draft, simplified: true, refresh_report: true, include_report: true });
+          stateRequest++;
           state.profile = saved.profile;
           state.report = report = saved.report;
           state.history = [{id:report.id,created_at:report.created_at,cutoff:report.cutoff,mode:report.mode,event_count:report.events.length,selection_mode:report.profile.selection_mode,asset_names:report.profile.assets.map(a=>a.name)}, ...state.history.filter(r => r.id!==report.id)];
           draft = structuredClone(saved.profile);
           view = 'report';
-          location.hash = '';
+          homeSection = 'feed';
+          historyPinned = false;
+          history.replaceState(null,'',location.pathname);
           render();
           window.scrollTo({top:0, behavior:'instant'});
           $('#main').focus({preventScroll:true});
-          toast(`已保存 ${report.profile.assets.length} 只资产，首页已刷新为本地观察框架；需要模型解读时点击「更新本期周报」`);
+          toast(`组合已保存，已按${readingLabel(report)}重排`);
         } finally {
           savingAssets = false;
           controls.forEach((control,i) => { control.disabled = disabled[i]; });
@@ -578,7 +1031,7 @@ document.addEventListener("click", async (ev) => {
       case "replay": {
         const value = $("#replay-cutoff").value;
         if (!value) throw Error("请先选择截止时间");
-        await start({ cutoff: value + ":00+08:00" });
+        await start({ cutoff: value + ":00+08:00", use_llm:false });
         break;
       }
       case "import": {
@@ -604,7 +1057,7 @@ document.addEventListener("click", async (ev) => {
 refresh()
   .then(() => {
     render();
-    if (state.job.status === "running") polling();
+    void checkUpdates();
   })
   .catch((e) => {
     $('#main').innerHTML = `<div class="panel"><p>无法读取本地服务：${esc(e.message)}</p><button data-action="retry-load">重新连接</button></div>`;
@@ -613,8 +1066,8 @@ refresh()
 window.addEventListener('hashchange',()=>{
   if(!state)return;
   if(view==='assets')readDraft();
-  view=['catalog','housing'].includes(location.hash.slice(1))?location.hash.slice(1):'report';
-  if(view==='report')report=state.report;
+  view=Object.hasOwn(names,location.hash.slice(1))?location.hash.slice(1):'report';
+  if(view==='report'){ report=state.report; historyPinned=false; void checkUpdates(); }
   render();
 });
 
@@ -641,6 +1094,7 @@ if (document.modelContext?.registerTool) {
             "report?id=" + encodeURIComponent(input.report_id),
           );
           report = r;
+          historyPinned = true;
           view = "report";
           render();
           return {
@@ -667,7 +1121,7 @@ function present(root) {
       )
     )
       continue;
-    const value = Display.normalize(node.nodeValue);
+    const value = node.parentElement.closest("[data-source-text],.feed-title,#detail-title") ? node.nodeValue : Display.normalize(node.nodeValue);
     node.nodeValue = value;
     if (
       !state.settings?.glossary ||
@@ -683,8 +1137,8 @@ function present(root) {
       fragment.append(document.createTextNode(value.slice(end, m.index)));
       const term = document.createElement("span");
       term.className = "term";
-      term.tabIndex = 0;
-      term.setAttribute("role", "button");
+      term.tabIndex = root.closest("#detail") ? -1 : 0;
+      if (!root.closest("#detail")) term.setAttribute("role", "button");
       term.dataset.term = m[0];
       term.textContent = m[0];
       term.setAttribute("aria-label", m[0] + "：" + Display.glossary[m[0]][0]);
@@ -740,24 +1194,21 @@ document.addEventListener("mouseout", (e) => {
 });
 document.addEventListener("focusin", (e) => {
   const el = e.target.closest(".term");
-  if (el) showTooltip(el);
+  if (el && !el.closest("#detail")) showTooltip(el);
 });
 document.addEventListener("focusout", hideTooltip);
 document.addEventListener("scroll", hideTooltip, true);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") hideTooltip();
   const el = e.target.closest(".term");
-  if (el && ["Enter", " "].includes(e.key)) {
+  if (el && !el.closest("#detail") && ["Enter", " "].includes(e.key)) {
     e.preventDefault();
     showTerm(el.dataset.term);
   }
 });
 document.addEventListener("change", (e) => {
   if (view==='assets' && (e.target.id==='selection-mode' || e.target.hasAttribute('data-select-asset') || e.target.dataset.field==='market')) {
-    const oldMode=draft.selection_mode;
-    const previous=draft.assets.filter(selectedAsset).map(a=>a.id);
     readDraft();
-    if (e.target.id==='selection-mode'&&draft.selection_mode==='custom'&&oldMode!=='custom') draft.selected_ids=previous;
     const focusIndex=e.target.dataset.selectAsset;
     render();
     if (focusIndex !== undefined) document.querySelector(`[data-select-asset="${focusIndex}"]`)?.focus({preventScroll:true});
@@ -770,6 +1221,6 @@ document.addEventListener("change", (e) => {
   ) {
     calendarAnchor = e.target.value;
     calendarSelection = null;
-    render();
+    updateCalendar();
   }
 });

@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="page-type" content="software">
+  <meta name="theme-color" content="#a62c46">
+  <meta name="description" content="在本机运行荔观，核对宏观事件、组合与价格数据，了解投资人视角、推荐计算和更新机制。">
+  <title>操作指南 · 荔观 MacroLichi</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="guide.css">
+  <script src="ranking-data.js" defer></script>
+  <script src="guide.js" defer></script>
+</head>
+<body class="guide-standalone">
+  <div class="guide-frame">
+  <a class="skip-link" href="#guide-main">跳到指南正文</a>
+  <header class="guide-cover">
+    <div class="guide-brand"><img src="mark.svg" width="40" height="40" alt="">
+      <span>荔观 <small>MacroLichi</small></span></div>
+    <h1>操作指南</h1>
+    <a href="/" hidden data-home>返回工作台 <span aria-hidden="true">↗</span></a>
+  </header>
+  <div class="guide-book">
+    <nav class="guide-nav" aria-label="指南目录">
+      <label class="guide-find"><span>查找操作</span><input type="search" data-guide-find placeholder="搜索指南" maxlength="60" autocomplete="off"></label>
+      <button type="button" data-nav-toggle aria-controls="chapters" aria-expanded="false">章节目录</button>
+      <div class="guide-nav-list" id="chapters">
+        <button type="button" data-guide-page="start" aria-pressed="true">开始使用</button>
+        <button type="button" data-guide-page="research" aria-pressed="false">投资人视角</button>
+        <button type="button" data-guide-page="assets" aria-pressed="false">证券、现金与房产</button>
+        <button type="button" data-guide-page="reading" aria-pressed="false">读资讯与复盘</button>
+        <button type="button" data-guide-page="refresh" aria-pressed="false">更新与查库</button>
+        <button type="button" data-guide-page="ranking" aria-pressed="false">资讯推荐算法</button>
+        <button type="button" data-guide-page="settings" aria-pressed="false">设置与排查</button>
+      </div>
+      <small>本地版　v0.10.0</small>
+    </nav>
+    <main class="guide-content wrap" id="guide-main" tabindex="-1" aria-label="指南正文">
+      <div data-guide-results hidden></div>
+      <section id="start" data-guide-panel="start">
+        <div class="guide-begin"><p class="guide-meta">快速开始</p><button type="button" data-jump="installation" class="guide-install">安装与启动 <span aria-hidden="true">↓</span></button></div>
+        <h2>从一笔隔夜逆回购开始</h2>
+        <p class="guide-lead">公告写着中标 960 亿元，当天资金就多了 960 亿元吗？试着换一下同日到期量。</p>
+        <figure class="guide-repo">
+          <figcaption>隔夜逆回购 · 合成演示<span>单位为亿元</span></figcaption>
+          <div class="guide-repo-example" role="group" aria-label="逆回购净额计算">
+            <div>当日中标<strong>960</strong></div>
+            <svg viewBox="0 0 28 28" width="26" height="26" aria-label="减" role="img"><path d="M5 14H23"/></svg>
+            <div>同日到期<strong data-due-value>800</strong></div>
+            <svg viewBox="0 0 28 28" width="26" height="26" aria-label="等于" role="img"><path d="M5 10H23 M5 18H23"/></svg>
+            <div aria-live="polite" aria-atomic="true"><span data-net-name>净投放</span><strong data-net-value>160</strong></div>
+          </div>
+          <div class="guide-due" role="group" aria-label="假设同日到期量，单位亿元">
+            <span>假设到期量</span>
+            <button type="button" data-due="800" aria-pressed="true">800</button>
+            <button type="button" data-due="960" aria-pressed="false">960</button>
+            <button type="button" data-due="1200" aria-pressed="false">1,200</button>
+          </div>
+          <p>这里只算当日逆回购。投标量代表申报需求。计算净投放要用中标量，扣除同日到期的逆回购。</p>
+        </figure>
+        <ol class="guide-steps">
+          <li><h3>找到公告</h3><p>在离线演示中，打开「研究工作台 → 事件日历」，选择 2026 年 9 月 9 日，查看隔夜逆回购公告的利率、投标量和中标量。</p></li>
+          <li><h3>放回市场和组合里看</h3><p>回到首页上方，先看当日市场，再切到月度或年度。点「查看依据」，核对取样日期、证券行情和材料编号。<a href="#ranking">了解资讯如何排序</a></p></li>
+          <li><h3>换个角度读</h3><p>点投资人姓名切换研究方法。演示里点「试读本期解读」，日常工作区配置密钥后点「生成本期解读」。</p></li>
+          <li><h3>留下一条能验证的判断</h3><p>在正式解读下选「我的判断」并加入复盘。拿到新公告后，到「历史与复盘」补记哪些证据支持或推翻了判断。</p></li>
+        </ol>
+        <h3 id="installation" tabindex="-1">第一次安装</h3>
+        <p>下载项目或用 Git 克隆，在项目根目录打开终端。建议使用 Python 3.12。首次安装依赖需要联网，完成后离线演示无需账号或密钥。</p>
+        <details><summary>macOS 与 Linux 的安装和启动命令</summary>
+          <pre><code>python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python server.py --demo --workspace ./data/offline-demo --open-browser</code></pre>
+          <p>结束演示后按 Ctrl+C，再运行 <code>.venv/bin/python server.py --open-browser</code> 打开日常工作区。Mac 也可双击项目最外层的「启动荔观.command」。</p>
+        </details>
+        <details><summary>Windows PowerShell 的安装和启动命令</summary>
+          <pre><code>py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe server.py --demo --workspace .\data\offline-demo --open-browser</code></pre>
+          <p>结束演示后按 Ctrl+C，再运行 <code>.\.venv\Scripts\python.exe server.py --open-browser</code> 打开日常工作区。后续命令将 <code>.venv/bin/python</code> 替换为 <code>.\.venv\Scripts\python.exe</code>。</p>
+        </details>
+        <details><summary>工作区、示例和日常启动</summary>
+          <p>终端显示当前地址，默认使用 <code>http://127.0.0.1:8768/</code>，端口占用时会另选本机端口。使用时保留终端，按 Ctrl+C 停止。Mac 重复打开启动脚本会优先复用已有服务。</p>
+          <p>演示固定在 2026 年 9 月，只使用虚构数据与预设练习。再次打开同一路径会保留你的修改。重置体验可指定新的空目录，避免覆盖旧库。请只填虚构信息。</p>
+          <p>日常工作区首次启动显示历史示例。开源包不含个人数据库或任何订阅，资料量取决于你的采集、导入与服务权限。首页在前台时默认检查到期来源，在「设置与数据」可关闭。</p>
+        </details>
+      </section>
+      <section id="research" data-guide-panel="research" hidden>
+        <p class="guide-meta">研究工作台</p>
+        <h2>用同一组证据比较投资方法</h2>
+        <p class="guide-lead">先选问题和范围，再选投资人。卡片借鉴公开的研究方法，文字由模型模拟，不能代表本人或所在机构。</p>
+        <dl class="guide-facts">
+          <div><dt>今日市场</dt><dd>按北京时间整理当天已发布的市场消息，最多 6 条，不代入个人清单。选历史日期或报告停留在前一天时标为「当日市场」。</dd></div>
+          <div><dt>月度组合</dt><dd>本月 1 日起，每 7 天一段，最多选 8 条关联材料。当前月只统计到报告截止日。可切换到过去的月份。</dd></div>
+          <div><dt>年度组合</dt><dd>从 1 月起按月抽样，最多 12 条。先比较不同时段的共同因素，再看各只证券在哪些环节可能分化。</dd></div>
+          <div><dt>单条资讯</dt><dd>打开下方「相关资讯」或「事件日历」，在「研究对象」或「与我的资产」中切换。点卡片读短评，已读两个视角后可展开对照。</dd></div>
+        </dl>
+        <h3>表格里的关联意味着什么</h3>
+        <p>企业点名能定位到公司。行业和宏观主题表示可能的传导路径。例如房贷利率变化与银行有关，实际影响还取决于重定价日期、存款成本和贷款结构。点 L1 等编号可回到材料核实。</p>
+        <p>区间变动以各证券期内首末两个可比收盘价计算。来源、币种和复权口径必须一致，至少有两个观测日且无公司行动标记。各行的日期可能不同。回看使用今天的关注清单，无法还原历史仓位或账户盈亏。</p>
+        <details><summary>时段材料怎样选出</summary>
+          <p>先按报告截止筛选已发布、当时可得的公告和已核验的住宅公报汇总。再把每个时间段分成四份，从本机每路有效索引的每份末尾向前取标题，日度每份最多 100 条，月度每份 30 条，年度每份 12 条。数据量大时可能遗漏部分消息。</p>
+          <p>过滤广告、题材汇编、冲突稿与隔离来源。组合模式要求材料匹配清单，现金模式限现金主题，市场模式过滤个股与产品推广。相同标准标题只取一次。优先选已入选数量最少的时段，再比较来源分，企业点名加 25 分，标题命中数值加 5 分，预期或观点、例行操作减 8 分。已选同主题每条减 6 分，同来源每条减 3 分，同分时较新材料优先。</p>
+          <p>材料少于两条，或有多个时段却只覆盖一个时段时，仍可查阅材料，暂停生成。解读至少要引用两条材料。跨段研究还要求引用跨段。标题仅作为线索，正文可在本机另查。此处的抽样与下方资讯前十的打分分别计算。</p>
+        </details>
+        <details><summary>六个视角怎样分配和排序</summary>
+          <p>仅有主题关联的宏观消息默认选「事件本身」，可在「研究对象」切换到具体证券。事件本身先看发布机构和市场主体。中国央行操作、国内住宅公报优先中国投资人，美联储议息优先海外投资人，跨境和地区不明确的主题中外各 3 位。组合中同时有 A 股与美股，或研究港股及美股上市、主要在中国经营的公司时，匹配的证券研究采用中外各 3 位。</p>
+          <p>相同市场内按问题换顺序。流动性看资金期限，信用看损失与偿付，银行看息差，消费看品牌，制造看供需，价格异动看趋势。中概股的国内经营题材先列中国视角，美元融资、美国上市规则和美股交易先列海外视角。排序只表示方法与问题的匹配程度。</p>
+          <p>周期研究结合整段样本的主题与市场。月度、年度单一 A 股或普通美股组合使用对应市场的方法。含中概股、港股或跨市场组合中外各 3 位。选人、换期、打开依据均不调用模型。</p>
+        </details>
+        <details><summary>生成、对照与费用</summary>
+          <p>生成前检查服务名称和材料范围。点「生成本期解读」、可用投资人卡片、重试或重新生成可能计费。对话框内已读结果可直接对照，服务端对相同请求复用 15 分钟。关闭窗口不会撤销已经发出的请求。</p>
+          <p>周期解读只用本机材料。单条解读在可用时可选 OpenAI 网页检索，默认关闭，可能产生额外费用。原文结论、标题线索和网页补充应分开核实。</p>
+        </details>
+      </section>
+      <section id="assets" data-guide-panel="assets" hidden>
+        <p class="guide-meta">我的资产</p>
+        <h2>决定哪些资产参与研究</h2>
+        <p class="guide-lead">先选本期关心的对象。金额和权重都可留空。证券、现金与房产使用不同的证据和计算口径。</p>
+        <h3>证券与现金</h3>
+        <ol>
+          <li>在「证券与现金」选择全部、A 股、港股、美股或自定义组合。自定义模式下勾选「纳入组合」，至少选一只。搜索与「仅看已选」只改变列表显示。</li>
+          <li>点「编辑」设置持有关系、名称和行业。已有证券代码只读。新证券用「添加证券」填写交易所对应代码和市场。点「删除」后要保存才生效，取消勾选即可将标的留在关注池。</li>
+          <li>保存组合后首页按本机资料重排。持有关系、权重与优先主题会影响相关资讯的顺序。组合变更不会改写历史快照。</li>
+          <li>无证券时选「市场概览」看大盘，或用「现金观望」追踪续存、购买力和换汇成本。月度和年度标题随选择变化。</li>
+        </ol>
+        <details><summary>美股上市，主要在中国经营</summary>
+          <p>在「编辑 → 主要经营市场」选「中国为主」，可指定中外各 3 位。选「其他」按上市地处理，选「自动判断」使用内置名单。该设置不改变交易币种、证券代码或价格来源。</p>
+          <p>内置代码有 BABA、PDD、JD、BIDU、NTES、TCOM、LI、XPEV、NIO、BILI、BEKE、YUMC、TME、EDU、TAL、YMM、ZTO、HTHT。经营重心可能变化，建议根据最新年报确认。</p>
+        </details>
+        <h3>房产观察</h3>
+        <p>切换城市、新房或二手房和面积档。鼠标停在曲线点上查看当月值。同比比较上年同月，环比比较上月，指数 100 表示持平。固定样本均价使用元/㎡，与统计局指数分开呈现。</p>
+        <p>展开关注城市，从七个区域勾选 1 至 5 座。按需添加房产档案，填别名即可。保存后更新本机周报。商业房贷情景可带入已保存的贷款，填入假设的 LPR 变动，比较月供和利息。100 个基点等于 1 个百分点，实际调整看合同的重定价日。</p>
+        <details><summary>住宅公报与历史档案的边界</summary>
+          <p>点「检查官方来源」补充公开资料，页面末尾可查缺月。新安装的项目只附采集入口。需要建立本机基线，可运行 <code>.venv/bin/python scripts/ingest_housing.py</code>。历史页面可能迁移或不可用。</p>
+          <p>国家统计局 2011 年起的公报、2006—2010 年可选社区档案、第三方样本均价是不同序列。社区档案待逐项核验，按独立来源标示。面积档、资料缺口和基期变化都可能影响可比性。城市指数不能直接换算成某套房的估值。</p>
+          <p>月度和年度组合表只展示证券的可比行情。住宅公报可作为宏观信号，个人估值、关注城市、贷款明细与现金余额不进入周期模型。房贷情景留在本机，暂不支持公积金与组合贷。</p>
+        </details>
+      </section>
+      <section id="reading" data-guide-panel="reading" hidden>
+        <p class="guide-meta">从资讯到复盘</p>
+        <h2>先找原文，再记录判断</h2>
+        <dl class="guide-facts">
+          <div><dt>相关资讯</dt><dd>首页先列 5 条，展开最多 10 条。点标题打开详情。「更多资料」可查看推荐分解、原有解读与行情以及历史版本。</dd></div>
+          <div><dt>事件日历</dt><dd>按日、周、月切换，翻期或选具体日期，点当天事件核对发布时间。待公布日程只能说明安排。只有日期的海外事件保留当地日期。</dd></div>
+          <div><dt>资产与汇率</dt><dd>核对保存时的组合和住房快照。USD/CNY 图显示延迟的在岸汇率。人民币记账时要同时考虑美元资产回报与期初、期末汇率。</dd></div>
+          <div><dt>本期周报</dt><dd>从首页右上角导出 Markdown。正式模式可手动生成 AI 周报，可能发生多次模型调用。导出文件会包含本机研究内容，分享前请先检查。</dd></div>
+        </dl>
+        <h3>表格如何还原</h3>
+        <p>优先核对同一版本归档，按来源、时间与摘要验证后重排表格。只能确认字段顺序时标注「依据原文字段重排」。可用「对照文本」核对。部分周期材料提供「查看材料表格」。</p>
+        <p>例如逆回购的期限、操作利率、投标量和中标量各有不同含义。投标量与中标量之差不能当作净投放，还需查同日到期量。日期间隔、单位和数值都可核实时才能根据原表画趋势图。图片缺失、列名不清或有冲突时保留文字，回到发布页核查。</p>
+        <h3>复盘、快照和回放</h3>
+        <p>「加入复盘」保留这次模拟解读、依据和待验证条件。去「历史与复盘」展开一条判断，追加证据并修改状态。已有记录保留，未提交的草稿请在离开页面前保存。</p>
+        <p>「打开快照」重读当时保存的组合和资料，即使是最新一份也会固定显示。「按截止时间回放」则以今天的组合，重建当时本机已经取得的材料。它不调用模型，也不替换当前报告。点「回到最新内容」恢复前台检查。</p>
+      </section>
+      <section id="refresh" data-guide-panel="refresh" hidden>
+        <p class="guide-meta">本机数据库　/　北京时间</p>
+        <h2>页面何时换成新内容</h2>
+        <p class="guide-lead">打开首页先读上次保存的报告。前台每分钟检查一次哪些来源到期，后台取回新数据后按组合重排。打开详情时保留阅读进度，关闭后列表自动切换。</p>
+        <div class="guide-flow"><span>读取本期快照</span><i>→</i><span>检查到期来源</span><i>→</i><span>增量入库</span><i>→</i><span>重排并展示</span></div>
+        <h3>四个时间各说明什么</h3>
+        <dl class="guide-facts">
+          <div><dt>发布时间</dt><dd>消息或公报何时发布。首页「资讯截至」取检索窗口里最新的发稿时间，包含后来被筛掉的消息。</dd></div>
+          <div><dt>资料可得时间</dt><dd>这份资料最早何时可用。语料以本机取得对应源页的时间为准，迟到稿不会倒填过去的快照。</dd></div>
+          <div><dt>报告截止</dt><dd>本次排序能用哪些已知事实。例如 10:01 发稿，10:07 才落库，10:05 截止的报告看不到它。</dd></div>
+          <div><dt>检查时间</dt><dd>某一路上次何时请求、是否成功。检查完成不保证有新稿，也不保证新稿进入前十。</dd></div>
+        </dl>
+        <h3>哪些动作会联网</h3>
+        <div class="guide-table"><table><thead><tr><th>动作</th><th>数据来源</th><th>模型</th></tr></thead><tbody>
+          <tr><th>打开首页</th><td>先读快照，开启自动更新时再检查到期来源</td><td>不调用</td></tr>
+          <tr><th>保存组合</th><td>用已入库资料重排。历史示例保持原截止时刻</td><td>不调用</td></tr>
+          <tr><th>更新资讯</th><td>立即检查全部可用来源，跳过时段和失败等待限制</td><td>不调用</td></tr>
+          <tr><th>生成 AI 周报</th><td>检查到期来源，再解读本期入选且无冲突的事件</td><td>按需调用</td></tr>
+          <tr><th>翻日历、看详情</th><td>日历和资料取自本机。外部原文链接由你另行打开</td><td>不调用</td></tr>
+          <tr><th>选周期与查看依据</th><td>查本机公告、索引及行情，点生成后才提交所选时段材料</td><td>查看免费，生成按次</td></tr>
+          <tr><th>点投资人卡片</th><td>本地查证。只有勾选网页检索后，才会尝试额外查找公开资料</td><td>新解读按次调用</td></tr>
+          <tr><th>历史回放</th><td>以现在的组合，重建过去某时点已能取得的资料，不替换本期报告</td><td>不调用</td></tr>
+        </tbody></table></div>
+        <details open><summary>自动检查时刻和失败重试</summary>
+          <p>首页首次打开、回到前台、恢复联网或每隔 60 秒检查。一般至少间隔 40 秒，恢复联网时可立即检查。查看详情、浏览其他页面、打开历史快照、隐藏标签或关闭页面都会暂停新的外部检查。已经启动的任务继续运行。查看详情或关闭自动更新时，前台仍可读取本机的当前报告编号。关闭详情时再核对一次，接收其他窗口保存的新报告。</p>
+          <div class="guide-table"><table><thead><tr><th>来源</th><th>每天的北京时间</th></tr></thead><tbody>
+            <tr><th>九路快讯</th><td>每小时 05、35 分</td></tr>
+            <tr><th>长篇通讯</th><td>偶数小时的 55 分，另加 22:35</td></tr>
+            <tr><th>政策法规</th><td>08:05、08:55、15:55</td></tr>
+            <tr><th>日历与央行</th><td>四路日历 07:05。央行公告 09:25、10:10、16:40</td></tr>
+            <tr><th>汇率与行情</th><td>H.10 汇率 06:25。A 股 15:40、18:00，港股 16:35、18:20，美股 06:05。缺收盘价时另查 12:30、18:00</td></tr>
+            <tr><th>70 城房价与 LPR</th><td>每月 9–23 日 10:05，其他日期 17:50</td></tr>
+          </tbody></table></div>
+          <p>到点后第一次有资格检查时执行。未配置 Tushare 令牌时跳过对应语料接口。一般错误等 20 分钟，权限、拒绝、额度或未配置类错误等 24 小时。来源全部失败的普通刷新保留上期，部分失败尽量使用已成功资料。每次检查记录结果和待补时段，可到「数据启动台」核对。若只有语料渠道到期、无新增和缺口、前后资料与顺序也一致，自动检查会沿用原报告。报告截止时间可能早于最新检查。</p>
+          <p>资讯先查最近窗口。政策最多回看 7 天并重叠 2 天，长篇和快讯最多回看 2 天，分别重叠 3 小时和 2 小时。每路最新窗口最多 8 页，再按本机回执补查最多 2 页。日常打开不会一次性下载十年历史。</p>
+        </details>
+        <details><summary>五种查库路径与各自范围</summary>
+          <ol>
+            <li><b>首页。</b>从主库读取当前报告指针和对应快照。重新生成时再读取事件版本、行情、官方资料及已建立的语料索引，最多 11 路。先筛标题与导语，只对需要核对的候选查正文，入选稿件的报告正文最多保留 12,000 字。</li>
+            <li><b>日历。</b>一次读 1–43 天，组合当时已知的非新闻日程、公告、入选的资讯和房价公报。只有日期的海外日程保留来源当地日期。日历的时间顺序与个性化推荐分开。</li>
+            <li><b>周期研究。</b>日、月、年按不同长度分段，查已发布且报告截止前取得的材料，生成前重新校验报告、组合及材料编号。时段查询结果最多保留 16 份，15 分钟内复用。历史回看可以包含后来补采的旧消息。想按当时可得资料研究，请用历史回放。</li>
+            <li><b>单条投资赋能。</b>选卡时以报告截止为界查近 7 天。每路先取最近 3,000 条标题，再检查源页取得时间和项目、地区、公司等条件。相同公司加 3，政策加 1，再加关键词命中数。按分数、发布时间和渠道键降序取前 100 条，再与原文及已选线索去重，最多补 3 条。标准标题相同、较短标题至少 10 字且被长标题包含，或前 100 字的 SequenceMatcher 相似度大于 0.79，均视为近似。本机补充是标题线索，点开才读取对应正文。</li>
+            <li><b>数据启动台。</b>按单一来源和发布日期查标题或导语前 180 字，关键词最多 120 字，英文字母忽略大小写。按发布时间从新到旧、编号升序，每页 25 条。详情按文章编号读取清洗正文，核对源本时按页和行定位解压并校验，每次最多展示 60,000 字。区分完整核查、部分核查和未查，不会用空结果推断当天没有新闻。</li>
+          </ol>
+          <p>在「数据启动台」点「按来源浏览」或按类别搜索已有记录。展开「补充事件或行情」下载样例，分别导入事件 JSON 和价格 CSV，文件最大 2 MB。要保留来源 URL、资料可得时间和正确币种。导入的事件不参与跨事件模型研究。</p>
+          <p>同报告、事件、对象、模型服务、视角和网页开关的成功结果在服务端可复用 15 分钟，最多 64 份。当前对话框内已读结果可直接比较。手动重新生成会重新请求。新闻联播文字稿独立存放，不参与上述查询。</p>
+        </details>
+        <details><summary>卡片为什么有时不可用</summary>
+          <p>只有本期有效资料提供实时视角。历史报告、回放、示例、已隔离来源和冲突资料不生成。离线演示使用预设练习。可核验的官方住宅公报仅提供全国汇总视角。缺密钥时仍能看到卡片，并提示如何配置。</p>
+          <p>阅读期间完成更新，原文、组合和研究对象均未变且尚未生成时，可使用新截止时刻。已有短评和保存中的判断保留原截止，可继续复盘。未读视角和重新生成暂停，点「打开本期同一事件」后再生成。若原稿已退出本期，保留当前阅读内容，关闭详情后自动回到新列表。时段弹窗始终保留打开时的材料，更新后关闭再读新版。过期请求不会自动重发。</p>
+        </details>
+      </section>
+
+      <section id="ranking" data-guide-panel="ranking" hidden>
+        <p class="guide-meta">本机规则　/　<span data-rule></span>　/　满分 100</p>
+        <h2>为什么这条消息排在前面</h2>
+        <p class="guide-lead">先把消息和你的组合匹配，再按五项得分逐条选出前十。每选一条，余下消息都要根据已入选的内容重算重复扣分。阅读历史、模型观点、涨跌方向和反馈不参与打分。</p>
+        <div class="guide-formula" aria-label="基础分等于关联、重要性、来源、时效及偏好之和，来源冲突时为零">
+          <div class="guide-sum"><strong>基础分</strong><i>=</i><span>关联<b>35</b></span><i>+</i><span>重要性<b>25</b></span><i>+</i><span>来源<b>20</b></span><i>+</i><span>时效<b>15</b></span><i>+</i><span>偏好<b>5</b></span></div>
+          <p>数字为各项上限。来源冲突时基础分归零。每轮得分 = max(0, 基础分 − 本轮重复扣分)。</p>
+        </div>
+        <div class="guide-links"><button type="button" data-jump="guide-recall">候选范围</button>
+          <button type="button" data-jump="guide-weights">分项参数</button>
+          <button type="button" data-jump="guide-diversity">合并与重排</button>
+          <button type="button" data-jump="guide-dictionary">匹配词表</button></div>
+        <h3>换一个条件，查看排序变化</h3>
+        <p>合成案例，2026 年 12 月 1 日中午截止。两家公司都确认了中国利率关联，优先主题为中国利率。切换星河电池的持有状态，青松银行始终只关注。投产消息的两篇转载已合成一条。</p>
+        <div class="guide-scenarios" data-scenarios role="group" aria-label="排序示例条件"></div>
+        <div data-example aria-live="polite" aria-atomic="true"></div>
+        <details><summary>手算一遍，为什么 78 分排在 74.18 分之后</summary>
+          <p>选择「持有 20%」。订单在 12:00 发布，投产在 11:00，银行利润在 09:00，LPR 日程在 21:00。为便于复核，例子固定来源和主题，直接模拟已经通过候选筛选的消息。</p>
+          <ol>
+            <li><b>订单与日程。</b>订单关联 24 + 6 + 2 = 32，重要性 19 + 3 = 22，来源 13，时效 15，偏好 0，合计 82。日程为 23 + 20 + 20 + 14 + 5 = 82。同分时按发布或预定时刻从晚到早，日程先入选。日程按中国利率计主体，订单按公司计主体，两者不互扣。</li>
+            <li><b>投产。</b>32 + 19 + 13 + 14 + 0 = 78。订单已经占用同一发行人一次，本轮扣 11，剩下 67。</li>
+            <li><b>银行利润。</b>24 + 25 + 13 + 12.18 + 0 = 74.18。银行和电池公司主体不同，前面只出现一条企业新闻。第三轮银行先入选，第四轮投产仍为 67。</li>
+          </ol>
+          <p>算例调用与首页相同的关联、打分、去重和重排函数。选择「出现数值冲突」只演示冲突标记的后果，真实新闻是否冲突要先满足下文的校验条件。</p>
+        </details>
+
+        <h3>从候选到前十条</h3>
+        <div class="guide-flow"><span>锁定时点</span><i>→</i><span>匹配组合</span><i>→</i><span>五项计分</span><i>→</i><span>核对与合并</span><i>→</i><span>逐条重排</span></div>
+        <details id="guide-recall"><summary>01　锁定截止时点和可见资料</summary>
+          <ul>
+            <li><b>主库。</b>先预取截止日前后 9 个自然日对应的事件编号和无日期事件，另取前 15 天至后 1 天的央行操作作对照。按编号取版本，只留资料可得时间不晚于截止的记录。优先选最新带实际值的版本，缺实际值时选最新已知版本。已完整取得的联储年度日程至少有 8 个会议编号时，剔除被新版日程替代的未公布旧日程。</li>
+            <li><b>精确时刻。</b>以预定时间优先、发布时间其次，取截止前 7 天至后 7 天，含左端、不含右端。只有日期时两端日期均计入，美国用纽约日期，其余用北京时间。无日期资料不因时间窗被排除。已知的未来日程可显示，未到发布时刻的新闻、政策不显示。</li>
+            <li><b>语料索引。</b>政策近 7 天，九路快讯和长篇近 48 小时，在北京时间按秒检索发布时间，两端均含。源页取得时间同样不得晚于截止。语料按渠道去重，新闻联播文字稿不进入候选。尚未建索引的渠道跳过，已建库但读取失败的渠道标成不可用。先按清洗标题粗筛，构造事件时标题最多 260 字。</li>
+            <li><b>版本冲突。</b>同编号、同参考期、同单位和同口径，数值不同时，跨来源网址且未确认修订的按冲突处理。否则标为修订。央行操作只比较 7 天内可得、同期限同口径、来自央行官网且非手动导入的记录，利率实际变化才计重大变化。</li>
+          </ul>
+        </details>
+        <details><summary>02　命中企业、行业、宏观主题或现金用途</summary>
+          <p><b>先缩小范围。</b>按保存后的有效组合取证券，未选入本期的关注池成员不参与。索引排除早晚报、活动推广、盘点等噪声，非政策稿还排除指定日期的纯换汇查询。先看标题。无主题时，政策或不足 20 字且有数据词、无经营事实词和价格词的短标题，再合并导语前 90 字分类。</p>
+          <p><b>五类宏观主题。</b>按美元利率、人民币汇率、中国利率、中国需求、风险偏好的顺序识别。美元数据或「联储主体 + 货币政策」可触发美元利率。中国利率要求国内语境、人民币政策词与利率词同时命中。中国需求也需国内语境。风险偏好排除尚未落地的关税表态、无广泛关联的第三国双边关税和单一公司事项。</p>
+          <p><b>证券关联。</b>无宏观主题时，标题和导语前 90 字至少命中名称、代码、别名或行业词。名称取「·」切分后的首个有效段，代码需带点或至少 3 位。词长至少 2，英文数字检查边界。行业按斜线、顿号和中英文逗号切分，去空格和泛词。附加别名与行业词见末尾词表。</p>
+          <ul>
+            <li>标题直接命中优先。排除苹果水果、前员工与回购专项贷款承诺函等误配。正文提及要求导语前 45 字点名、标题有经营事实，排除融资、财报汇总、榜单和市场综述等。行业点名要求行业词且通过行业范围或单一企业排除检查。</li>
+            <li>宏观匹配取消息和证券共同主题。索引对单一公司公告、基金推广、细类零售、存款、房地产和跨市场指数再限制行业或地区。只要语料存在点名或提及，剔除仅靠宽泛主题的其他证券。证券组合无匹配则跳过。</li>
+            <li>无证券时略去单一公司与基金推广，索引需有宏观主题。市场概览中，仅有风险偏好的稿件还需市场或风险关键词。现金观望只取中国利率、购买力和人民币兑换成本。用标题和导语前 70 字排除机构资金、海外无关消息、前瞻和研究综述，只有例行操作量通常不会命中。</li>
+          </ul>
+          <details><summary>行业与跨市场判断细则</summary>
+            <p>国内语境指未命中 FOREIGN 或命中 MEASURES。关税表态如包含加征、暂停、豁免、落地、生效、上调、下调、延长、实施等词，会保留进一步判断的机会。</p>
+            <p>点名匹配按企业、正文、行业依次返回。标题命中 SINGLE、COMPANY_NEWS 或 FUND_PRODUCT 时，仅接受企业直接点名。A 股遇境外银行类消息时，只有出现中国、我国、国内银行、中资、人民币、跨境、全球或对华等词才继续匹配行业。标题命中行业词后，需命中 SECTOR，或不含获批、成立、某公司、发布新品、个股、回应、涨超、跌超、获融资、开售、拟收购、拟投资。</p>
+            <p>对语料的共同主题，细类零售移除中国需求，烟酒类消息和名称或行业中含酒、茅台的证券例外。存款和住房消息只为名称或行业含银行、地产、保险、房产、家居、建材、建筑、物业、金融的证券保留中国利率与中国需求。</p>
+            <p>指数类标题的风险偏好匹配也分市场。美股需命中 CROSS_MARKET，A 股需含 A股、沪指、上证指数、深证成指或全球，港股需含港股、恒生或全球。</p>
+            <p>现金观望优先保留已核对的国内逆回购利率变化。其余排除观点综述、前瞻、结售汇业务试点或资格、国库现金、国库定存、财政性存款、同业存单、机构存款及无汇率信息的境外稿。中国利率需有利率、货币政策、存款日程或 CASH_BANK，新闻只查标题。购买力需标题命中 CASH_BUYING 且无美元数据和联储主体。人民币换汇需命中 FX 或有汇率日程。</p>
+          </details>
+          <p>主库事件按已存主题和点名匹配，不套用语料的所有粗筛。已存 Tushare 新闻重算标题及导语主题。导语恰好 180 字时，候选还会按需读取清洗正文核对长度和事实标记。</p>
+        </details>
+
+        <details id="guide-weights"><summary>03　资产关联 R · 最多 35 分</summary>
+          <p>有证券时取所有匹配标的的最高分，不累加同公司跨市场的证券。单项同分按代码升序选择主要对象。每只证券的计算如下。</p>
+          <div class="guide-equation"><math display="block" aria-label="关联等于各匹配标的中最高的单项得分，每项最高35分">
+            <mi>R</mi><mo>=</mo><munder><mo>max</mo><mi>i</mi></munder><mo>min</mo><mo>(</mo><mn>35</mn><mo>,</mo>
+            <msub><mi>A</mi><mi>i</mi></msub><mo>+</mo><msub><mi>H</mi><mi>i</mi></msub><mo>+</mo><msub><mi>W</mi><mi>i</mi></msub><mo>)</mo>
+          </math></div>
+          <dl class="guide-facts">
+            <div><dt>A　关联依据</dt><dd>企业点名 24，行业点名 17，正文提及 13。仅主题匹配时，已确认 15，未确认 10。只取一种。</dd></div>
+            <div><dt>H　持有状态</dt><dd>持有加 6，仅关注加 0。旧记录无状态时，有非零金额或权重才视作持有。</dd></div>
+            <div><dt>W　持有比重</dt><dd>只对持有加分。已填权重 w（20% 取 20）时为 min(5, round(w / 10))。未填权重且有金额时，取 round(5 × 该只金额 / 本期同币种已填持有总额)。分母为零或无金额得 0，跨币种不折算。</dd></div>
+            <div><dt>现金观望</dt><dd>中国利率 32，购买力 27，人民币汇率 24。</dd></div>
+            <div><dt>市场概览</dt><dd>有宏观主题 16，否则 4。标题命中市场指数词再加 3。其他无匹配且未被排除的情形为 0。</dd></div>
+          </dl>
+          <p>所有 round 使用 Python 的取整规则，正好在两个整数中间时取偶数。例如 25% 对应 2.5 取 2，35% 对应 3.5 取 4。</p>
+        </details>
+        <details><summary>04　事件重要性 I · 最多 25 分</summary>
+          <p>依表从上到下，首次命中即停止。关键事件词为利率、降准、LPR、FOMC、非农、CPI、PCE、GDP、通胀、通货膨胀。</p>
+          <div class="guide-table"><table><thead><tr><th>次序</th><th>判断条件</th><th>分数</th></tr></thead><tbody>
+            <tr><td>1</td><th>重大变化、有结构化实际值（含 0）或已标修订</th><td>25</td></tr>
+            <tr><td>2</td><th>央行公开市场操作编号或例行操作</th><td>3</td></tr>
+            <tr><td>3</td><th>日程已过 / 未过或时间未知且命中关键事件 / 其他日程</th><td>4 / 20 / 15</td></tr>
+            <tr><td>4</td><th>政策命中数据词或关键事件 / 其他政策</th><td>21 / 16</td></tr>
+            <tr><td>5</td><th>预期或观点</th><td>8</td></tr>
+            <tr><td>6</td><th>仍未归类的国库现金或国库定存（通常已在第 2 步命中）</th><td>2</td></tr>
+            <tr><td>7</td><th>其余业务进展、数据与政策 / 行情变化 / 其他报道</th><td>19 / 4 / 9，再调整</td></tr>
+          </tbody></table></div>
+          <p><b>只有第 7 行继续调整。</b>非行情类标题出现数字加指定单位，加 3。非行情类命中关键事件或净利润、净息差、指引、分红、并购、违约、监管、禁令、立案、通胀、中间价，再加 3。两组可叠加，各最多一次。</p>
+          <p>指定细类零售减 6。无引文或标明无正文减 4。相关报道正文超过 1,500 字减 2。新闻距发布已超过 24 小时减 6。最后限制在 1–25。观点已在第 5 步返回，不再减分。</p>
+          <p><b>如何判别消息类型。</b>标题按例行操作、表态与预期、外汇成交、宏观数据、经营事实、价格行情、带数据词的主题报道、其他报道依次判定。已核对同期限利率变化、正式日程与可解析的两档 LPR 分别覆盖为利率变化、日程或公布值、数据与政策。</p>
+        </details>
+        <details><summary>05　来源 S · 最多 20 分</summary>
+          <p>从上到下取第一个匹配项。来自政策库或媒体语料的消息即使附有官方链接，也保留转引身份。</p>
+          <div class="guide-table"><table><thead><tr><th>来源识别</th><th>分数</th></tr></thead><tbody>
+            <tr><td>示例资料</td><td>2</td></tr>
+            <tr><td>政策语料 npr</td><td>15</td></tr>
+            <tr><td>新闻语料有非 Tushare 链接 / 链接为 tushare.pro 或 api.tushare.pro</td><td>13 / 10</td></tr>
+            <tr><td>纽约联储 www.newyorkfed.org 日历转引</td><td>17</td></tr>
+            <tr><td>以 .gov.cn 结尾，或 www.pbc.gov.cn、www.stats.gov.cn、www.federalreserve.gov、www.bls.gov、www.bea.gov、www.chinamoney.com.cn</td><td>20</td></tr>
+            <tr><td>其他 Tushare 接口域名或来源名含 Tushare</td><td>9</td></tr>
+            <tr><td>来源名含通讯社、财经、新闻、Reuters</td><td>12</td></tr>
+            <tr><td>来源名含证券、银行、基金</td><td>9</td></tr>
+            <tr><td>来源名含自媒体 / 其余</td><td>4 / 5</td></tr>
+          </tbody></table></div>
+          <p>同题转载数量不加分。来源分只用于排序，不保证内容准确。</p>
+        </details>
+        <details><summary>06　时效 T 与主题偏好 P · 最多 15 + 5 分</summary>
+          <p>以小时计，t = 报告截止 − 消息时刻。优先发布时间，其次预定时间。只有日期时用北京时间日期差 × 24，无时间信息时得 0。</p>
+          <div class="guide-equation">
+            <math display="block" aria-label="非日程时效等于15乘以2的负时间差绝对值除以半衰期次方，保留两位小数">
+              <mi>T</mi><mo>=</mo><mi>round</mi><mo>(</mo><mn>15</mn><mo>×</mo><msup><mn>2</mn><mrow><mo>−</mo><mfrac><mrow><mo>|</mo><mi>t</mi><mo>|</mo></mrow><mi>h</mi></mfrac></mrow></msup><mo>,</mo><mn>2</mn><mo>)</mo>
+            </math>
+            <p>非日程的半衰期 h 按顺序取值。行情变化 3 小时，其他政策 36 小时，普通消息 10 小时。</p>
+          </div>
+          <dl class="guide-facts">
+            <div><dt>日程未过 t ≤ 0</dt><dd>max(0, 15 − round(|t| / 9))。距离 9 小时得 14。</dd></div>
+            <div><dt>日程已过 t &gt; 0</dt><dd>max(0, 4 − round(t / 4))。超过预定时刻 1 小时得 4。</dd></div>
+            <div><dt>偏好 P</dt><dd>组合的优先主题属于事件主题列表时加 5，未设置或未命中为 0。不会按命中个数叠加。</dd></div>
+          </dl>
+        </details>
+        <details id="guide-diversity"><summary>07　报价核对、精确合并与相近标题</summary>
+          <p><b>先核对同日同口径报价。</b>两档 LPR 和人民币兑美元中间价仅处理可完整解析、正文齐全且不超过 180 字、非冲突的媒体短讯。长篇渠道仅允许来源和电头一致、单段而且正文独立给出双期限数值的 LPR 快讯。月份或日期错位、预测、混合观点、额外币种、数值和前值变动不自洽等不强行合并。</p>
+          <p>中间价变动按（前值 − 现值）× 10,000 核对点数。LPR 先统一一年期、五年期以上的顺序，按（新百分数 − 旧百分数）× 100 核对基点。单期限标题需有同一篇正文的双期限报价和对应变动印证。同日数值或变动不同，全组标冲突，基础分清零，暂停解读。已取得且校验通过的中国货币网双期限值也参与核对。无冲突时优先挑标题写全数值的带价稿，再看基础排序。仅报变动的稿件须由一篇带价稿同时印证该变动才能归并。不拼接字段，不给转载额外加分。</p>
+          <p><b>初排与精确去重。</b>按基础分降序、发布时间（缺失则预定时间，再缺则时间戳 0）降序、事件编号升序。同键保留先到稿，列最多 10 家其他来源。非新闻政策或冲突记录按编号区分。未通过严格解析的中间价及 LPR 保持独立。</p>
+          <p>一般合并键同时比较日期、标准标题、参考期、实际值、单位、统计口径、状态、利率、金额、生效时间、事实状态、主体、标题事实标记及正文信息。非语料或标准标题不足 12 字时比较引文，其余比较正文事实标记。事实标记保留数量单位、方向、修订或预期词、时间口径、市场地域与币种。标题去掉财联社、新华社、新浪财经和据媒体报道的指定电头，忽略大小写，统一百分号，去掉词字符、点和百分号以外的字符，去首尾点，把「超过」缩为「超」。中间价标题还去除「较上日」等指定比较词，统一调高与上调、调低与下调。</p>
+          <p>在岸与离岸收盘快讯须同日、同市场、同北京时间、同收盘值，排除带修订、回顾、预期、比较期、中间价和 LPR 的混合稿。精确去重之后，近似合并在每选出一条时执行。</p>
+          <p><b>近似合并。</b>仅比较同日、同主体、同口径的新闻语料，两边标准标题至少 12 字，标题与正文事实标记各自相同，排除冲突、严格收盘稿、中间价和 LPR。标题相同可合并。已选中的是企业稿时，标题互含且短长比至少 0.75，或不互含且相邻双字集合的交并比至少 0.78，也可合并。相近稿的来源附在入选稿上。</p>
+        </details>
+        <details><summary>08　逐轮重排、平分与停止条件</summary>
+          <p>每轮只选一条，以已经入选的内容计数。候选每轮都从自己的基础分重新扣分，扣分不会逐轮累加。先扣分，再取最高分，最后合并相近稿。选满 10 条或候选用尽即停。</p>
+          <div class="guide-equation">
+            <math display="block" aria-label="本轮扣分为同主体最多32分，加同类超额、相同产品角度和非修订重题的扣分">
+              <mi>D</mi><mo>=</mo><mo>min</mo><mo>(</mo><mn>32</mn><mo>,</mo><mn>11</mn><mi>n</mi><mo>)</mo>
+              <mo>+</mo><mn>7</mn><mo>max</mo><mo>(</mo><mn>0</mn><mo>,</mo><mi>c</mi><mo>−</mo><mn>2</mn><mo>)</mo>
+              <mo>+</mo><mn>16</mn><mi>a</mi><mo>+</mo><mn>35</mn><mi>u</mi>
+            </math>
+          </div>
+          <dl class="guide-facts">
+            <div><dt>n　同一主体</dt><dd>之前选中几条相同主体。最强关联有点名或提及时，主体为发行人。否则取现金主题、共同主题中的偏好或首项，再回退到分类。每条扣 11，上限 32。</dd></div>
+            <div><dt>c　同一类别</dt><dd>仅企业或行业计算，其他取 0。已选的同类达到 3 条，本轮才开始扣 7。企业点名或正文提及优先归企业，其次行业点名，其他有主题、政策或日程归宏观，其余归市场。</dd></div>
+            <div><dt>a　同一产品角度</dt><dd>仅企业与行业。取标题最长的连续英文字母词，至少 4 个字母，同长取第一个，统一小写。主体、该词、消息类型三者均重复时为 1，否则 0。</dd></div>
+            <div><dt>u　同一标题</dt><dd>标准化标题此前出现且本稿未标修订时为 1，否则为 0。数字不同的同标题仍可作为两条独立证据。</dd></div>
+          </dl>
+          <p>基础分和每轮得分保留两位小数，最低为 0。实际扣分等于基础分减去最终分。「更多资料 → 推荐分解」按报告保存的顺序复算各项扣分。规则版本一致、扣分和最终得分都与留档相符时才展示各项原因。调整后同分沿用初排顺序。没有最低入选分数，冲突稿可能在候选较少时出现。前五默认显示，后五点开可看。日历、住房观察及「投资赋能」各自查询，均不额外挤占这些名额。</p>
+        </details>
+        <details id="guide-dictionary"><summary>09　证券别名、行业词与正则表达式</summary>
+          <p>下表和命名表达式随算例一起从本版本规则导出。标记 (?i) 表示匹配时不区分字母大小写。实际命中的顺序和组合条件见上文。完整实现可在项目 macro 目录的 reading.py、signals.py、feed.py、release_facts.py 中查看。运行 <code>.venv/bin/python scripts/ranking_examples.py</code> 可离线复算。</p>
+          <div data-terms></div>
+        </details>
+      </section>
+      <section id="settings" data-guide-panel="settings" hidden>
+        <p class="guide-meta">设置与数据</p>
+        <h2>连接自己的服务</h2>
+        <p class="guide-lead">本机阅读、筛选、查表和情景计算不需要模型。按需配置数据与解读服务，各自的接口权限和费用独立。</p>
+        <h3>系统设置</h3>
+        <p>选择默认日历、术语解释、解读模型和自动更新，再点「保存设置」。新工作区默认使用 OpenAI 的 gpt-6.3-astra，也可选择 DeepSeek 的 deepseek-flash。历史工作区保留已保存的偏好。某家服务失败时不会自动切到另一家。</p>
+        <details open><summary>按需配置密钥</summary>
+          <p>在根目录的交互式终端运行需要的命令。输入过程隐藏，保存到本项目 <code>.env.local</code>。进程环境变量优先。重启工作台后，在「服务连接」检查状态。</p>
+          <pre><code>.venv/bin/python scripts/configure_llm.py --provider openai
+.venv/bin/python scripts/configure_llm.py --provider deepseek
+.venv/bin/python scripts/configure_tushare.py</code></pre>
+          <p>对应变量为 <code>OPENAI_API_KEY</code>、<code>DEEPSEEK_API_KEY</code>、<code>TUSHARE_TOKEN</code>。已配置只说明后端检测到值，模型权限、服务可用性、数据授权和余额以各平台为准。</p>
+        </details>
+        <details><summary>本机存储与对外请求</summary>
+          <p>更新资讯可能向数据提供方发送关注证券代码和查询日期。单条解读与周报按任务发送事件摘录、相关证券名称、主题等。周期研究发送抽样标题、公开短摘、覆盖范围，月度与年度组合还会发送关注证券名称、关联原因和可比涨跌幅。涉及私密内容的导入资料或自定义名称请先脱敏。</p>
+          <p>持有状态、金额、权重、个人房产档案与复盘笔记留在本机。单条网页补充仅用公开标题提取的词。模型服务商仍可能按其政策处理已发出的数据。</p>
+          <p>迁移时先停止服务，私下备份工作区完整的 <code>data/</code>，包括 SQLite、压缩源页和索引。只复制索引会丢失部分正文。密钥另行配置。不要将数据库、导出或个人截图提交到公开仓库。此服务面向本机单用户，避免把端口转发到公网。</p>
+        </details>
+        <h3>常见问题</h3>
+        <details><summary>首页停在示例日期或没有新资讯</summary>
+          <p>检查是否有「离线体验」横幅。有横幅时请退出，改用日常启动命令。正式模式点「更新资讯」，到「数据启动台」检查更新时间、失败提示和最后有效日期。确认时区、网络、接口授权和选定组合。当天没有命中时可切到上一期。</p>
+        </details>
+        <details><summary>投资人卡片无法生成或结果被拒绝</summary>
+          <p>先确认正在看本期、密钥已配置并有对应模型权限。材料不足、冲突和过期请求会被拦下。已发出的请求即使格式或引用校验失败也可能计费。401 通常涉及密钥，403 或 404 需检查账号权限和模型名称，429 需核对额度或调用频率。</p>
+        </details>
+        <details><summary>端口被占用或页面仍是旧版</summary>
+          <p>按原终端的 Ctrl+C 退出旧进程，重新启动并使用新打印的地址。指定端口时遇占用可去掉 <code>--port</code> 或使用 <code>--port 0</code>。请勿同时让多个服务写入同一份资料。</p>
+        </details>
+      </section>
+    </main>
+  </div>
+  </div>
+</body>
+</html>

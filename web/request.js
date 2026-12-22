@@ -9,7 +9,11 @@ const Net = {
       let result;
       try { result = await response.json(); }
       catch { throw Error('服务返回异常，请刷新页面后重试'); }
-      if (!response.ok) throw Error(result.error || '请求失败，请稍后重试');
+      if (!response.ok) {
+        const error = Error(result.error || '请求失败，请稍后重试');
+        error.code = result.code;
+        throw error;
+      }
       return result;
     } catch (error) {
       if (error.name === 'AbortError' || error instanceof TypeError)

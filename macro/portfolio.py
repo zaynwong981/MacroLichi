@@ -5,6 +5,18 @@ from .sample import PROFILE
 HORIZONS = ['lt30', '30_90', '90_180', 'gt180']
 
 
+# Curated starting points for US listings with substantial China operations.
+# This routing hint is independent of currency, factor exposure and position size.
+CHINA_LISTINGS = frozenset("BABA PDD JD BIDU NTES TCOM LI XPEV NIO BILI BEKE YUMC TME EDU TAL YMM ZTO HTHT".split())
+
+
+def china_listing(asset):
+    if asset.get("market") != "US":
+        return False
+    override = asset.get("business_market")
+    return override == "CN" if override else asset["id"] in CHINA_LISTINGS
+
+
 def horizon(value):
     return value if value in HORIZONS else {'1–4 周':'lt30','1–3 个月':'30_90','长期关注':'gt180'}.get(value,'lt30')
 
