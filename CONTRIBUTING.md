@@ -24,9 +24,14 @@ npm install --no-save --package-lock=false playwright
 npx playwright install chromium
 python tests/browser/run_demo.py
 python tests/browser/run_reader.py
+python tests/browser/run_sources.py
 ```
 
-测试覆盖三种桌面宽度、资产选择、住宅图表、双标签页更新、旧报告阅读、周期研究、复盘、离线操作指南和排序算例。若已配置 Chromium，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向本机可执行文件。页面改动还需手动检查桌面排版、键盘操作、空状态和中文长标题。
+测试覆盖三种桌面宽度、资产选择、住宅图表、双标签页更新、来源逐项开关与保存、全关后本机查阅、联播整理稿、旧报告阅读、周期研究、复盘、离线操作指南和排序算例。若已配置 Chromium，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向本机可执行文件。页面改动还需手动检查桌面排版、键盘操作、空状态和中文长标题。
+
+## 首页演示
+
+首页动图和完整视频仅使用离线合成资料。v0.10.1 首次补录 v0.10.0 演示，此后只在次版本或大版本发布时更新，例如 v0.11.0、v1.0.0。补丁版沿用当前素材。录制前隐藏本机地址、账号、个人清单及浏览器通知，发布前逐段检查画面与元数据。
 
 ## 提交前
 
