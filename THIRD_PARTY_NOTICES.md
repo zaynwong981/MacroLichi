@@ -8,7 +8,9 @@
 
 ## 数据与模型
 
-[国家统计局](https://www.stats.gov.cn/)、[中国人民银行](https://www.pbc.gov.cn/)、[美联储](https://www.federalreserve.gov/) 等发布机构的链接用于原文核对。[住宅公报索引](resources/housing_sources.json) 提供定位信息。历史示例含公开日程和短摘，日期与来源可查。
+[国家统计局](https://www.stats.gov.cn/)、[中国人民银行](https://www.pbc.gov.cn/)、[美联储](https://www.federalreserve.gov/) 等发布机构的链接用于原文核对。[BLS 公共 API](https://www.bls.gov/developers/) 提供统计序列，[SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) 提供公司申报索引。自动访问须遵守各机构的使用规则和频率限制。[AKShare](https://github.com/akfamily/akshare) 仅用于可选探测，不随源码分发。上游网站与接口库的许可分别适用。
+
+[住宅公报索引](resources/housing_sources.json) 提供定位信息。历史示例含公开日程和短摘，日期与来源可查。
 
 没有随仓库提供 Tushare 订阅、付费新闻库、行情库、个人房产或账户资料。合成演示里的数字和事件仅供体验，证券标识、城市名称和投资人名称用于说明功能。各数据提供方对访问、存储、模型处理与再分发可能另有要求。
 
