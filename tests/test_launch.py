@@ -42,6 +42,22 @@ class DesktopLaunch(unittest.TestCase):
                     with server.desktop_session(root, None):
                         self.fail("should not join another version")
 
+    @unittest.skipUnless(os.name == "posix", "Finder is POSIX-only")
+    def test_free_startup_cannot_silently_reuse_a_paid_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with server.desktop_session(root, None) as (marker, running):
+                marker.write("8771 " + server.core.VERSION)
+                marker.flush()
+                with patch.dict(os.environ, {"MACROLICHI_FREE_SOURCES": "1"}):
+                    with self.assertRaisesRegex(ValueError, "数据模式不同"):
+                        with server.desktop_session(root, None):
+                            self.fail("must not reuse other mode")
+                    marker.write(" free")
+                    marker.flush()
+                    with server.desktop_session(root, None) as (_, port):
+                        self.assertEqual(port, 8771)
+
     def test_explicit_port_does_not_acquire_default_session(self):
         with tempfile.TemporaryDirectory() as tmp:
             with server.desktop_session(Path(tmp), 0) as lock:

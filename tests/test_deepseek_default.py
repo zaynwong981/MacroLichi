@@ -52,8 +52,9 @@ class ProviderDefaults(unittest.TestCase):
     def test_state_never_reads_retired_key(self):
         with patch.object(sources, 'secret', return_value='') as secret:
             state = self.service.state()
-        self.assertEqual(set(state['credentials']), {'openai','deepseek', 'tushare'})
-        self.assertEqual([c.args[0] for c in secret.call_args_list], ['OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'TUSHARE_TOKEN'])
+        self.assertEqual(set(state['credentials']), {'openai','deepseek','tushare','sec'})
+        self.assertCountEqual([c.args[0] for c in secret.call_args_list],
+                              ['OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'TUSHARE_TOKEN', 'SEC_CONTACT'])
 
     def test_missing_deepseek_key_never_calls_network(self):
         with patch.object(llm, 'secret', return_value=''), patch.object(llm, 'request') as network:

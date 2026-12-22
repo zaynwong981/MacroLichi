@@ -116,7 +116,8 @@ class RefreshTests(unittest.TestCase):
         for effects in ([sqlite3.OperationalError("database is locked")],
                         [delta, sqlite3.OperationalError("disk I/O error")],
                         [delta, sqlite3.DatabaseError("database disk image is malformed")]):
-            with self.subTest(effects=effects), patch.object(corpus, "pull", side_effect=effects):
+            with self.subTest(effects=effects), patch.object(sources, "secret", return_value="fixture"), \
+                    patch.object(corpus, "pull", side_effect=effects):
                 statuses, _, results = refresh.collect(self.store, [], [FRESH])
                 self.assertEqual(results[0]["status"], "error")
                 self.assertIn("暂不可读", statuses[0]["detail"])
@@ -142,7 +143,8 @@ class RefreshTests(unittest.TestCase):
         asset=dict(portfolio.baseline()["assets"][0],weight=25,holding=54321)
         name="行情 "+asset["id"]
         status=dict(name=name,status="empty",count=0,checked_at=core.now())
-        with patch.object(sources,"collect",return_value=([],[],None,[status])) as collect:
+        with patch.object(sources, "secret", return_value="fixture"), \
+                patch.object(sources,"collect",return_value=([],[],None,[status])) as collect:
             refresh.collect(self.store,[asset],[name])
         public_assets=collect.call_args.args[0]
         self.assertEqual(set(public_assets[0]),{"id","market","currency"})

@@ -66,6 +66,11 @@ async function main() {
       await fit("reviews");
       await nav("settings");
       await fit("settings");
+      await click(".section-nav [data-view=sources]");
+      await ready(".source-group");
+      assert.equal(await page.locator("[data-source-key]:disabled").count(),30);
+      assert.equal(await page.locator("[data-action=save-sources]").count(),0);
+      await fit("offline source preview");
       await click(".section-nav [data-view=catalog]");
       await ready("#catalog-records table");
       await fit("catalog");

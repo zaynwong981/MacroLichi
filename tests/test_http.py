@@ -121,6 +121,34 @@ class LocalHTTP(unittest.TestCase):
             self.assertNotIn("content", json.loads(result))
             self.assertEqual(self.fetch("/api/catalog/corpus?source=major_news&day=2020-08-31")[0], 200)
 
+    def test_source_preferences_and_cleaned_broadcast_boundary(self):
+        from unittest.mock import patch
+        from macro import broadcast, channels, sources
+        from test_broadcast import save, DAY
+        data = self.service.store.path.parent
+        save(data)
+        broadcast.build(data)
+        with patch.object(sources, "secret", return_value=""):
+            state=json.loads(self.fetch("/api/state")[1])
+            token={"X-Macro-Token":state["csrf"]}
+            self.assertEqual(self.fetch("/api/sources",{})[0],403)
+            self.assertEqual(self.fetch("/api/sources",{"未知":True},token)[0],400)
+            self.assertEqual(self.fetch("/api/sources",{"央行公告":1},token)[0],400)
+            self.assertEqual(self.fetch("/api/sources",dict.fromkeys(channels.OPTIONS, False),token)[0],200)
+            state=json.loads(self.fetch("/api/state")[1])
+            self.assertFalse(any(o["enabled"] for o in state["source_options"]))
+            self.assertEqual((state["broadcast"]["story_days"],state["broadcast"]["checked_days"]),(1,1))
+            rows=json.loads(self.fetch("/api/catalog/corpus?source=broadcast&day="+DAY)[1])["rows"]
+            self.assertEqual(len(rows),4)
+            url="/api/catalog/article?source=broadcast&id="+rows[0]["id"]
+            record=json.loads(self.fetch(url+"&layout=1")[1])
+            self.assertTrue(record["cleaned_only"])
+            self.assertNotIn("责任编辑",record["content"])
+            self.assertNotIn("layout",record)
+            self.assertEqual(self.fetch(url+"&original=1")[0],400)
+            self.assertEqual(self.fetch(url.replace("broadcast","cctv_news"))[0],400)
+            self.assertEqual(self.fetch("/data/derived/broadcast-1.sqlite3")[0],404)
+
     def test_foreground_check_and_explicit_refresh_have_separate_semantics(self):
         from unittest.mock import patch
         token={"X-Macro-Token":json.loads(self.fetch("/api/state")[1])["csrf"]}
