@@ -3,7 +3,7 @@ import copy
 import sqlite3
 from datetime import timedelta
 
-from . import core, corpus, feed, governance, housing_collect, release_facts, signals
+from . import broadcast, core, corpus, feed, governance, housing_collect, release_facts, signals
 
 NAMES = {"npr": "国家政策法规库", "major_news": "长篇通讯",
          **{"news-" + k: v + "快讯" for k, v in corpus.FLASH.items()}}
@@ -21,6 +21,12 @@ def inventory(data):
                 result.append(dict(stats, key=key, name=NAMES[key]))
         except sqlite3.DatabaseError:
             result.append(dict(key=key, name=NAMES[key], error="索引暂不可读"))
+    try:
+        edition = broadcast.inventory(data)
+        if edition:
+            result.append(edition)
+    except (sqlite3.DatabaseError, corpus.ArchiveError):
+        result.append(dict(key=broadcast.KEY, name=broadcast.LABEL, error="整理稿暂不可读"))
     return result
 
 
@@ -115,6 +121,22 @@ def candidates(data, profile, cutoff, stats):
                 stats["channels"] += 1
         except (sqlite3.DatabaseError, corpus.ArchiveError):
             stats["unavailable"].append(NAMES[key])
+    if broadcast.path(data).is_file():
+        today = cutoff.astimezone(core.CN).date()
+        try:
+            for e in broadcast.events(data, today-timedelta(days=2), today, cutoff):
+                stats["scanned"] += 1
+                if not assets and not e["factors"]:
+                    continue
+                if cash and not signals.cash_theme(e):
+                    continue
+                if assets and not feed.associations(e, assets):
+                    continue
+                stats["retrieved"] += 1
+                yield e
+            stats["channels"] += 1
+        except (sqlite3.DatabaseError, corpus.ArchiveError):
+            stats["unavailable"].append(broadcast.LABEL)
 
 
 def ranked(store, profile, cutoff):
@@ -123,6 +145,9 @@ def ranked(store, profile, cutoff):
     events = []
     candidate_stats = {}
     groups = store.events(cutoff=cutoff)
+    statements = {e["date"] for versions in groups.values() for e in versions
+                  if e.get("fed_statement") and core.dt(e["known_at"]) <= cutoff
+                  and core.dt(e["released_at"]) <= cutoff}
     rate_changes = governance.repo_changes(groups, cutoff)
 
     def versions_in_scope():
@@ -142,6 +167,9 @@ def ranked(store, profile, cutoff):
         # A later refresh of a schedule must not erase a released value.
         # Archive rows are new objects. Only persisted event versions need a copy.
         e = usable[-1].copy() if from_index else copy.deepcopy((facts or usable)[-1])
+        if (e["id"].startswith("fed-fomc-") and e.get("date") in statements
+                and e.get("actual") is None):
+            continue
         if governance.is_excluded(e):
             continue
         competing = [
@@ -191,7 +219,7 @@ def ranked(store, profile, cutoff):
             if e.get("kind") == "news" and e["source_name"].startswith("Tushare"):
                 e["factors"] = signals.classify(e["title"] + " " + e["quote"][:90])
         matches = e.pop("_matches") if from_index and "_matches" in e else feed.associations(e, assets)
-        if assets and not matches:
+        if (assets or e.get("sec_tickers")) and not matches:
             continue
         if profile.get("selection_mode") == "cash" and not signals.cash_theme(e):
             continue
@@ -260,6 +288,8 @@ def expand(data, e):
 def browse(data, key, day, query="", page=1):
     """Single-day indexed search so the browser never scans or receives the whole archive."""
     from datetime import date
+    if key == broadcast.KEY and broadcast.path(data).is_file():
+        return broadcast.browse(data, day, query, page)
     if key not in corpus.ACTIVE or not 1 <= page <= 100000 or len(query) > 120:
         raise ValueError("语料查询参数无效")
     start = date.fromisoformat(day)
@@ -292,6 +322,8 @@ def browse(data, key, day, query="", page=1):
 
 
 def detail(data, key, identifier, *, original=False):
+    if key == broadcast.KEY and not original and broadcast.path(data).is_file():
+        return broadcast.detail(data, identifier)
     row, text = get_article(data, key, identifier, original=original)
     if original:
         # Manual local comparison only. Never return the API envelope or neighbouring rows.

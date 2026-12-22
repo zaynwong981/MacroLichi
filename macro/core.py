@@ -8,8 +8,8 @@ from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-VERSION = "0.10.0"
-RULE_VERSION = "2026-12-21.2"
+VERSION = "0.10.1"
+RULE_VERSION = "2026-12-22.1"
 UTC = timezone.utc
 CN = ZoneInfo("Asia/Shanghai")
 FACTORS = ["中国利率", "中国需求", "美元利率", "人民币汇率", "风险偏好"]
@@ -106,6 +106,10 @@ def event_time(event):
 def phase(event, cutoff):
     if event.get("status") == "conflict":
         return "来源冲突"
+    if event.get("accepted_at") and dt(event["accepted_at"]) <= cutoff:
+        return "已受理"
+    if event.get("broadcast") and dt(event["known_at"]) <= cutoff:
+        return "已播出"
     released = event.get("released_at")
     if released and dt(released) <= cutoff:
         return "已公布"
@@ -149,7 +153,7 @@ def sanitize_event(event):
         raise ValueError("事件字段过长")
     if e["country"] not in ["CN", "US"] or not url_ok(e["source_url"]):
         raise ValueError("国家或来源链接无效")
-    for k in ["known_at", "released_at", "scheduled_at", "effective_at"]:
+    for k in ["known_at", "released_at", "scheduled_at", "effective_at", "accepted_at"]:
         if e.get(k):
             dt(e[k])
     if e.get("date"):
@@ -368,7 +372,7 @@ def validate_price(row):
 
 
 def in_window(event, cutoff):
-    moment = event.get("scheduled_at") or event.get("released_at")
+    moment = event.get("scheduled_at") or event.get("released_at") or event.get("accepted_at")
     if moment:
         return cutoff - timedelta(days=7) <= dt(moment) < cutoff + timedelta(days=7)
     if not event.get("date"):

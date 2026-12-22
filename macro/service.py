@@ -2,13 +2,16 @@ import copy
 import csv
 import io
 import json
+import os
+import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
-from . import core, demo, llm, sources, governance, portfolio, housing, feed, housing_archive, housing_prices, reading, refresh
+from . import core, demo, llm, sources, governance, portfolio, housing, feed, housing_archive, housing_prices, reading, refresh, official
 from .sample import SEED
 from .store import Store
 from .investment import Desk
+from . import broadcast, channels, corpus
 
 
 class Service:
@@ -54,6 +57,13 @@ class Service:
 
     def state(self):
         demo_mode = self.store.get("demo_mode")
+        assets = portfolio.selected(self.store.get("profile"))
+        token = not demo_mode and bool(sources.secret("TUSHARE_TOKEN"))
+        contact = not demo_mode and official.valid_contact(sources.secret("SEC_CONTACT"))
+        try:
+            edition = None if demo_mode else broadcast.inventory(self.store.path.parent)
+        except (sqlite3.DatabaseError, corpus.ArchiveError):
+            edition = {"error": "联播整理索引暂不可用"}
         return {
             "profile": self.store.get("profile"),
             "report": self.display_report(self.store.report()),
@@ -61,11 +71,17 @@ class Service:
             "watches": self.store.watches(),
             "feedback": self.store.feedbacks(),
             "sources": self.store.get("source_status", []),
+            "free_sources": os.environ.get("MACROLICHI_FREE_SOURCES") == "1",
+            "source_options": channels.options(self.store, token, contact, assets),
+            "broadcast": edition,
+            "us_symbols": len(official.symbols(assets)),
+            "official": [] if demo_mode else official.recent(self.store, assets, core.dt(core.now())),
             "fx": self.store.get("fx"),
             "credentials": {
                 "openai": not demo_mode and bool(sources.secret("OPENAI_API_KEY")),
                 "deepseek": not demo_mode and bool(sources.secret("DEEPSEEK_API_KEY")),
-                "tushare": not demo_mode and bool(sources.secret("TUSHARE_TOKEN")),
+                "tushare": token,
+                "sec": contact,
             },
             "job": dict(self.job),
             "auto_refresh": self.store.get("auto_refresh", True) and not bool(demo_mode),
@@ -97,11 +113,24 @@ class Service:
         cutoff = core.dt(cutoff)
         profile = portfolio.effective(profile if profile is not None else self.store.get("profile"))
         unique, candidate_stats = reading.ranked(self.store, profile, cutoff)
-        selected = unique[:10]
+        selected = []
         price_cache = {}
-        for e in selected:
+        for e in unique:
+            if len(selected) == 10:
+                break
             if e.get("corpus"):
                 reading.expand(self.store.path.parent, e)
+            if e.get("broadcast"):
+                try:
+                    cleaned = broadcast.detail(self.store.path.parent, e["broadcast"])
+                except (corpus.ArchiveError, sqlite3.DatabaseError, ValueError):
+                    if broadcast.LABEL not in candidate_stats["unavailable"]:
+                        candidate_stats["unavailable"].append(broadcast.LABEL)
+                    continue  # An unreadable story cannot block all other sources.
+                e["quote"] = cleaned["content"][:12000]
+                e["broadcast_truncated"] = len(cleaned["content"]) > 12000
+                e["versions"][0]["quote"] = e["quote"]
+            selected.append(e)
             for a in e['matches']:
                 if a['id'] not in price_cache:
                     price_cache[a['id']] = self.store.prices(a['id'], cutoff)
@@ -253,7 +282,8 @@ class Service:
                     if fx:
                         self.remember_snapshot("fx", fx, fx["fetched_at"])
                 failures = sum(s["status"] == "error" for s in results)
-                added = sum(s["count"] for s in results if s["name"] in refresh.INFORMATION)
+                added = sum(s["count"] for s in results if s["name"] in refresh.INFORMATION
+                            or s["name"] in official.CHANNELS or s["name"] == broadcast.CHANNEL)
                 self.job.update(checked=len(results), errors=failures, added=added)
                 if results and failures == len(results) and not use_llm:
                     self.job.update(status="error", message="来源暂时不可用，保留上次内容。可到数据启动台查看详情。")
@@ -281,6 +311,8 @@ class Service:
                     message = "AI 周报已保存" if report["run"].get("validated_events") else "未取得模型解读，已保存本地分析"
                 else:
                     message = f"新增 {added} 条资讯，已按组合重排" if added else "已核对最新数据，暂无新增资讯"
+                    if not results:
+                        message = "已按本机资料重排，当前没有可检查的来源"
                 if failures:
                     message += f" · {failures} 路未更新"
                 self.job.update(status="done", message=message, report_id=report["id"],
@@ -319,7 +351,10 @@ class Service:
                 if any(core.dt(e["known_at"]) > core.dt(core.now()) for e in validated):
                     raise ValueError("资料可得时间不能在未来")
                 for e in validated:
-                    for field in ("corpus", "repo_changes", "_matches", "_facts", "lpr_check"):
+                    if e["id"].startswith(("us-fed-", "us-sec-", "tv-story-")):
+                        raise ValueError("此编号保留给官方数据源，请更换导入编号")
+                    for field in ("corpus", "repo_changes", "_matches", "_facts", "lpr_check",
+                                  "sec_tickers", "issuer_cik", "accepted_at", "fed_statement", "broadcast"):
                         e.pop(field, None)
                     e["imported"] = True
                     e["fact_status"] = "人工导入 · " + e["fact_status"]
@@ -417,6 +452,12 @@ class Service:
         self.store.put("auto_refresh", auto)
         return merged
 
+    def save_sources(self, body):
+        with self.lock:
+            preferences = channels.validate(body, self.store)
+            self.store.put("source_preferences", preferences)
+        return preferences
+
     def housing_overview(self, city='深圳', market='second', area='all'):
         result=housing.overview(self.store,city,market,area)
         result['sample_prices'] = housing_prices.history(self.store, city, market) if area == 'all' else []
@@ -449,6 +490,10 @@ class Service:
     def collect_housing(self, body):
         if self.store.get("demo_mode"):
             raise ValueError("合成演示不连接真实数据源")
+        selected = channels.preferences(self.store)
+        kinds = {kind for name, kind in channels.DOCS.items() if selected[name]}
+        if not kinds and not selected[channels.HOUSE]:
+            raise ValueError("房价与贷款来源已关闭，请在「设置与数据 → 数据来源」启用")
         if not self.job_lock.acquire(blocking=False):
             raise ValueError("已有更新任务正在运行")
         if not self.lock.acquire(blocking=False):
@@ -458,10 +503,12 @@ class Service:
         def worker():
             try:
                 from .housing_collect import collect, collect_documents
-                result=collect(self.store,lambda m:self.job.update(message=m),refresh=body.get('refresh',False) is True)
-                documents_result=collect_documents(self.store)
+                result=(collect(self.store,lambda m:self.job.update(message=m),refresh=body.get('refresh',False) is True)
+                        if selected[channels.HOUSE] else {})
+                documents_result=collect_documents(self.store,kinds) if kinds else {}
                 r=self.build(core.now(),False)
-                self.job.update(status='done',message=f"房产来源已检查：{len(result.get('missing',[]))} 个缺月，{len(result.get('errors',[]))} 项公报失败，{len(documents_result['errors'])} 项政策/LPR来源未更新；本地周报已保存",report_id=r['id'])
+                note = f"70 城缺 {len(result['missing'])} 个月" if result else "70 城采集已关闭"
+                self.job.update(status='done',message=f"{note}，{len(result.get('errors',[]))+len(documents_result.get('errors',[]))} 项未更新，本地周报已保存",report_id=r['id'])
             except Exception as e:
                 self.job.update(status='error',message='房产采集未完成，已有基线保留：'+(str(e) if isinstance(e,(ValueError,sources.SourceError)) else type(e).__name__))
             finally:
@@ -502,6 +549,9 @@ class Service:
         result = []
         bounds = {"first": None, "last": None}
         calendars = self.store.events(cutoff=cutoff, calendar=True, event_id=only)
+        statements = {v["date"] for versions in calendars.values() for v in versions
+                      if v.get("fed_statement") and core.dt(v["known_at"]) <= cutoff
+                      and core.dt(v["released_at"]) <= cutoff}
         for event_id, e in featured.items():
             if (not only or only == event_id) and (e.get("kind") == "news" or e.get("corpus")):
                 calendars[event_id] = [e]
@@ -520,7 +570,9 @@ class Service:
             # news is still available alongside official schedules and policies.
             if e.get("kind") == "news" and id not in featured:
                 continue
-            stamp = e.get("released_at") or e.get("scheduled_at")
+            if e.get("sec_tickers") and not feed.associations(e, r["profile"]["assets"]):
+                continue
+            stamp = e.get("released_at") or e.get("accepted_at") or e.get("scheduled_at")
             day = (
                 core.dt(stamp).astimezone(core.CN).date().isoformat()
                 if stamp
@@ -563,6 +615,8 @@ class Service:
                         for v in competing + [e]
                     ]
                 score, matches = core.relevance(e, r["profile"]["assets"])
+                if e.get("sec_tickers"):
+                    matches = feed.associations(e, r["profile"]["assets"])
                 e.update(
                     score=score,
                     matches=matches,
@@ -584,6 +638,8 @@ class Service:
                     "watch": [],
                     "evidence_ids": [id],
                 }
+            if id.startswith("fed-fomc-") and e.get("date") in statements and e.get("phase") == "等待数据":
+                e["phase"] = "已有声明"
             result.append(governance.display_event(e))
         # Housing publications have one event per month and never consume the
         # seven equity interpretation slots or include personal loan amounts.
@@ -611,8 +667,8 @@ class Service:
                 key=lambda e: (
                     e["calendar_date"],
                     (
-                        core.dt(e.get("released_at") or e["scheduled_at"]).timestamp()
-                        if e.get("released_at") or e.get("scheduled_at")
+                        core.dt(e.get("released_at") or e.get("accepted_at") or e["scheduled_at"]).timestamp()
+                        if e.get("released_at") or e.get("accepted_at") or e.get("scheduled_at")
                         else float("inf")
                     ),
                     e["id"],
@@ -731,7 +787,8 @@ def markdown(r):
                 "\n- 日程原时间："
                 + safe(e.get("scheduled_at") or e.get("date") or "待定"),
                 "- 时间精度：" + safe(e.get("precision")),
-                "- 公布时间：" + safe(e.get("released_at") or "未提供"),
+                ("- EDGAR 受理时间：" + safe(e["accepted_at"]) if e.get("accepted_at")
+                 else "- 公布时间：" + safe(e.get("released_at") or "未提供")),
                 "- 资料可得时间：" + safe(e["known_at"]),
                 "- 统计期 / 口径："
                 + safe(e.get("reference"))

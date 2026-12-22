@@ -11,7 +11,7 @@ import re
 import sqlite3
 
 from . import article_layout, core, corpus, feed, governance, housing, investor_selection as selection
-from . import portfolio, reading, signals
+from . import broadcast, portfolio, reading, signals
 
 PERIODS = {"day": "当日市场", "month": "月度组合", "year": "年度组合"}
 LIMITS = {"day": 400, "month": 120, "year": 48}
@@ -57,9 +57,9 @@ def _bulletins(store, start, end, cutoff, preview):
             e = json.loads(row["body"])
             if (bool(e.get("example")) != preview or governance.is_excluded(e) or
                     e.get("kind") == "housing" or e.get("imported") or e.get("corpus") or
-                    not e.get("released_at") or core.dt(e["known_at"]) > cutoff):
+                    not (e.get("released_at") or e.get("accepted_at")) or core.dt(e["known_at"]) > cutoff):
                 continue
-            published = core.dt(e["released_at"])
+            published = core.dt(e.get("released_at") or e["accepted_at"])
             if not start <= published.astimezone(core.CN).date() <= end or published > cutoff:
                 continue
             old = saved.get(e["id"])
@@ -162,6 +162,14 @@ def _collect(store, report, period, windows, cutoff, preview):
         yield from _bulletins(store, start, end, cutoff, preview)
         if not preview:
             yield from _headlines(store, windows, period, cutoff, stats)
+            if broadcast.path(store.path.parent).is_file():
+                try:
+                    for story in broadcast.events(store.path.parent, start, end, cutoff):
+                        if story["factors"] or (assets and prefilter(story["title"])):
+                            yield story
+                    stats["broadcast"] = True
+                except (corpus.ArchiveError, sqlite3.DatabaseError):
+                    stats["partial"].append(broadcast.LABEL)
 
     for e in available():
         stats["scanned"] += 1
@@ -170,14 +178,17 @@ def _collect(store, report, period, windows, cutoff, preview):
                 or governance.is_excluded(e) or not title.strip()):
             continue
         subject = feed.normalized_title(title)
-        at = core.dt(e["released_at"]).astimezone(core.CN)
-        day = at.date()
+        if e.get("sec_tickers") and not assets:
+            continue
+        stamp = e.get("released_at") or e.get("accepted_at")
+        at = core.dt(stamp).astimezone(core.CN) if stamp else None
+        day = at.date() if at else date.fromisoformat(e["date"])
         slot = next((i for i, (a, b) in enumerate(windows) if a <= day <= b), None)
         if slot is None or not subject:
             continue
         if cash and not signals.cash_theme(e):
             continue
-        if assets and not e["factors"] and not prefilter(title):
+        if assets and not e.get("sec_tickers") and not e["factors"] and not prefilter(title):
             continue
         matches = feed.associations(e, assets) if assets else []
         if assets and not matches:
@@ -195,21 +206,25 @@ def _collect(store, report, period, windows, cutoff, preview):
         quality = feed.source_type(e)[1] + (25 if named else 0) + (5 if signals.NUMBER.search(title) else 0)
         if story in ("预期或观点", "例行操作"):
             quality -= 8
-        public = governance.clean_content(e["quote"])[:120] if not e.get("corpus") else ""
+        public = governance.clean_content(e["quote"])[:120] if not (e.get("corpus") or e.get("broadcast")) else ""
         # Never transfer a full news story, personal fields or links as model context.
-        item = dict(title=title[:160], segment=windows[slot][0].isoformat(), published=at.isoformat(), publisher=e["source_name"][:80],
+        item = dict(title=title[:160], segment=windows[slot][0].isoformat(), published=(at or day).isoformat(), publisher=e["source_name"][:80],
                     kind=story, topic=topic, region=region, names=named[:4],
                     factors=e["factors"], excerpt=public, url=e["source_url"])
         if e.get("corpus"):
             item.update(source=e["corpus"]["key"], article=e["corpus"]["id"])
+        elif e.get("broadcast"):
+            item.update(source=broadcast.KEY, article=e["broadcast"])
         else:
             item["_event"] = e
+        if e.get("accepted_at"):
+            item["publisher"] += " · EDGAR 受理时间"
         # Link prices to the selected evidence, without guessing that a price move
         # was caused by an article or treating a factor as a direct company mention.
         if matches:
             item["links"] = {m["id"]: m.get("basis") or "、".join(m["factors"]) or "主题关联"
                              for m in matches}
-        candidates.append((quality, at, slot, subject, item))
+        candidates.append((quality, item["published"], slot, subject, item))
 
     # Each part of the interval gets a turn. Penalise duplicate topics/sources within a pass.
     candidates.sort(key=lambda t: (t[0], t[1], t[3]), reverse=True)

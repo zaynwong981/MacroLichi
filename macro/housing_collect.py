@@ -187,10 +187,12 @@ def lpr_evidence(store, days, cutoff):
     return evidence
 
 
-def collect_documents(store):
+def collect_documents(store, kinds=None):
     capture=governance.Capture(store);accepted=0;errors=[]
     # Store exact HTML/JSON in raw evidence; the public adapter has no secrets.
     for kind,url in [('lpr',LPR_HISTORY),('sz',SZ_POLICY),('national',NATIONAL_POLICY)]:
+        if kinds is not None and kind not in kinds:
+            continue
         try:
             raw=sources.request(url,timeout=25);raw_id=capture.raw('中国货币网' if kind=='lpr' else '深圳市政府' if kind=='sz' else '中国人民银行',url,None,raw)
             if kind=='lpr':

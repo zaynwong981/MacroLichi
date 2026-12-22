@@ -148,7 +148,8 @@ def is_excluded(e):
 
 def display_event(e):
     result = dict(e)
-    result["quote_clean"] = e.get("quote", "") if e.get("corpus") else clean_content(e.get("quote", ""))
+    result["quote_clean"] = (e.get("quote", "") if e.get("corpus") or e.get("broadcast")
+                             else clean_content(e.get("quote", "")))
     result["source_is_documentation"] = e.get("source_url", "").startswith("https://tushare.pro/document/")
     result["display_phase"] = {"news": "资讯已发布", "policy": "公告已发布"}[e["kind"]] if e.get("kind") in ("news", "policy") and e.get("phase") == "已公布" else e.get("phase", "")
     result["calendar_summary"] = calendar_summary(e)
@@ -271,7 +272,7 @@ class Capture:
 
     def raw(self, source, url, payload, body):
         # Deliberately whitelist only public query parameters. No headers or tokens.
-        meta = {k: payload[k] for k in ["api_name", "params", "fields"] if payload and k in payload}
+        meta = {k: payload[k] for k in ["api_name", "params", "fields", "seriesid"] if payload and k in payload}
         raw = body.encode("utf-8")
         sha = hashlib.sha256(raw).hexdigest()
         response_id = uuid.uuid4().hex

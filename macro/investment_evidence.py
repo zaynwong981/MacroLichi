@@ -182,7 +182,7 @@ def event_material(event, target):
     title = event["title"]
     quote = governance.display_event(event)["quote_clean"]
     # Include a few informative fragments instead of entire licensed articles. Never send the raw page.
-    if event.get("corpus"):
+    if event.get("corpus") or event.get("broadcast"):
         # Prefer a whole, qualified project milestone to a clipped opening paragraph.
         fragments, limit = [], min(215, len(quote)//2)
         sentences = re.split(r"[。\n；]", quote[:1500])
@@ -207,6 +207,10 @@ def event_material(event, target):
                     status=event.get("fact_status"), phase=event.get("phase"),
                     published=event.get("released_at"), scheduled=event.get("scheduled_at"),
                     pending=bool(PLAN.search(title) or (EXPANSION.search(title) and PLAN.search(quote[:500]))))
+    if event.get("broadcast"):
+        material["broadcast_day"] = event["date"]
+    if event.get("accepted_at"):
+        material["accepted_at"] = event["accepted_at"]
     if event.get("actual") is not None:
         material.update(actual=event["actual"], unit=event.get("unit"), period=event.get("reference"))
     if event.get("lpr_check"):

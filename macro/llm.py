@@ -235,7 +235,7 @@ def generate_batch(events, batch_index=0, provider=DEFAULT_PROVIDER):
         for e in events
     ]
     for e, original in zip(inputs, events):
-        if original.get("corpus"):
+        if original.get("corpus") or original.get("broadcast"):
             from .investment_evidence import event_material
             e["quote"] = event_material(original, {"id": ""})["excerpt"]
         else:

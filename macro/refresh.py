@@ -6,11 +6,11 @@ import threading
 import time
 from datetime import timedelta
 
-from . import core, corpus, governance, housing_collect, reading, sources
+from . import broadcast, channels, core, corpus, governance, housing_collect, official, sources
 
-CALENDARS = ("Fed 日历", "国家统计局日历", "BEA 日历", "BLS 日历")
-HOUSING = "70 城房价与 LPR"
-INFORMATION = {"资讯 · " + name: key for key, name in reading.NAMES.items()}
+CALENDARS = ("Fed 日历", "国家统计局日历", "BEA 日历", "BLS 日历", channels.NYFED)
+HOUSING = channels.HOUSE
+INFORMATION = channels.ARCHIVES
 
 
 def floor_slot(at, times):
@@ -25,7 +25,15 @@ def schedule(at, assets):
     result = {name: floor_slot(at, [425]) for name in CALENDARS}
     result["央行公告"] = floor_slot(at, [565, 610, 1000])
     result["H.10 汇率"] = floor_slot(at, [385])
+    result[official.FED] = at.replace(minute=at.minute//5*5, second=0, microsecond=0)
+    # US releases move by one hour in Beijing when daylight saving changes.
+    result[official.BLS] = floor_slot(at.astimezone(official.NY),
+        [6*60, 8*60+32, 8*60+47, 9*60+15, 10*60+5, 12*60, 16*60, 20*60]).astimezone(core.CN)
+    result[official.SEC] = at.replace(minute=at.minute//15*15, second=0, microsecond=0)
     result[HOUSING] = floor_slot(at, [605] if 9 <= at.day <= 23 else [1070])
+    for name, kind in channels.DOCS.items():
+        result[name] = floor_slot(at, [550,610] if kind == "lpr" and 19 <= at.day <= 24 else [1070])
+    result[broadcast.CHANNEL] = floor_slot(at, [425, 1355])
     for name, key in INFORMATION.items():
         if key == "npr":
             times = [485, 535, 955]
@@ -47,15 +55,22 @@ def due(store, assets, at, force=False):
         return []
     history = {s["name"]: s for s in store.get("source_status", [])}
     has_tushare = bool(sources.secret("TUSHARE_TOKEN"))
+    enabled = channels.available(store, has_tushare)
+    prices = {"行情 " + a["id"] for a in assets if channels.price_allowed(a, enabled)}
     planned = []
     for name, when in schedule(at, assets).items():
-        if name in INFORMATION and not has_tushare:
+        if name not in enabled and name not in prices:
+            continue
+        if name == channels.NYFED and "BLS 日历" in enabled:
+            continue  # Opted-in fallback, queried only when primary fails.
+        if name in official.CHANNELS and not official.ready(store, name, at, assets):
             continue
         old = history.get(name, {})
         checked = core.dt(old["checked_at"]) if old.get("checked_at") else None
         # Failed checks never advance the successful cursor. Retry transient
         # failures after 20 min, but don't repeatedly probe denied endpoints.
-        if force or checked is None:
+        if force or checked is None or (name == official.SEC and
+                old.get("scope") != core.digest(official.symbols(assets))):
             planned.append(name)
         elif old["status"] == "error":
             denied = any(word in old.get("detail", "") for word in ("权限", "403", "额度", "拒绝访问", "未配置"))
@@ -72,7 +87,8 @@ def unchanged(previous, current, results):
     """An empty flash poll must not replace a paid interpretation with a rule-only copy."""
     if not previous or not results or "历史" in previous["mode"]:
         return False
-    if any(row["name"] not in INFORMATION or row["status"] not in {"ok", "empty"}
+    if any((row["name"] not in INFORMATION and row["name"] not in official.CHANNELS and row["name"] != broadcast.CHANNEL)
+           or row["status"] not in {"ok", "empty"}
            or row["count"] or row.get("backfilled") or row.get("pending_intervals")
            or row.get("backfill_warning") for row in results):
         return False
@@ -107,6 +123,16 @@ def combine(previous, statuses, names):
         item["last_success_at"] = last_ok
         if not item.get("latest"):
             item["latest"] = old.get("latest")
+        if item["name"] == official.BLS:
+            # Keep the actual last successful read, including per-series gaps.
+            current = {r["series"]: dict(r, observed_at=item["checked_at"]) for r in item.get("metrics", [])}
+            for r in old.get("metrics", []):
+                newer = current.get(r["series"])
+                if not newer or newer["reference"] < r["reference"]:
+                    current[r["series"]] = dict(r, retained=True)
+                    item["partial"] = True
+            item["metrics"] = [current[sid] for sid in official.SERIES if sid in current]
+            item["latest"] = max((r["reference"] for r in item["metrics"]), default=None)
         saved[item["name"]] = item
     return [saved[k] for k in names if k in saved]
 
@@ -173,6 +199,41 @@ def update_channel(data, key, until, pace):
                     pending_intervals=len(gaps), backfill_warning=warning, detail=detail)
 
 
+def update_broadcast(data, until, pace):
+    """Load the latest editions first. Keep a late or empty issue out of completed days."""
+    key = corpus.BROADCAST
+    midnight = until.replace(hour=0, minute=0, second=0, microsecond=0)
+    directory = corpus.location(data, key)
+    warning = None
+    with corpus.connect(data, key, write=True) as c:
+        # Confirm yesterday even after a provisional read. A missing issue tonight
+        # must not prevent yesterday's successful receipt from becoming readable.
+        checked = corpus.pull(c, directory, key, midnight-corpus.DAY, midnight, pace,
+                              force=True, max_pages=1, attempts=2, timeout=12)
+        try:
+            if until >= midnight + timedelta(hours=22, minutes=35):
+                tonight = corpus.pull(c, directory, key, midnight, midnight+corpus.DAY, pace,
+                                      force=True, max_pages=1, attempts=2, timeout=12, provisional=True)
+                checked["raw_rows"] += tonight["raw_rows"]
+            older = corpus.pull(c, directory, key, midnight-7*corpus.DAY, midnight-corpus.DAY,
+                                pace, max_pages=2, attempts=1, timeout=10)
+            checked["raw_rows"] += older["raw_rows"]
+        except corpus.ArchiveError as exc:
+            warning = str(exc)
+        gaps = list(corpus.missing(c, midnight-7*corpus.DAY, midnight))
+    result = broadcast.build(data)
+    info = broadcast.inventory(data)
+    detail = f"新增 {result['added']} 条整理稿，略过 {result['skipped']} 条空白或过短内容"
+    if gaps:
+        detail += f"，近七天仍有 {len(gaps)} 个时段待补查"
+    if warning:
+        detail += "，部分未更新 · " + warning
+    return dict(status="ok" if checked["raw_rows"] else "empty", count=result["added"],
+                rows=checked["raw_rows"], latest=info["latest"], checked_at=core.now(),
+                partial=bool(warning or gaps), pending_intervals=len(gaps),
+                backfill_warning=warning, detail=detail)
+
+
 def collect(store, assets, names, progress=lambda msg: None):
     """Share one in-flight check, with independent results and bounded incremental overlap."""
     collected = []
@@ -180,7 +241,12 @@ def collect(store, assets, names, progress=lambda msg: None):
     started = core.dt(core.now())
     until = corpus.local(started)
     slots = schedule(started, assets)
-    official = set(names) - set(INFORMATION) - {HOUSING}
+    enabled = channels.available(store, bool(sources.secret("TUSHARE_TOKEN")))
+    prices = {"行情 " + a["id"] for a in assets if channels.price_allowed(a, enabled)}
+    names = [n for n in names if n in prices or n in enabled]
+    public_names = (set(names) - set(INFORMATION) - {HOUSING, broadcast.CHANNEL}
+                    - set(official.CHANNELS) - set(channels.DOCS))
+    instruments = [{k:a[k] for k in ("id","market","currency")} for a in assets]
     next_allowed = [0.]
     pause = threading.Lock()
 
@@ -199,23 +265,28 @@ def collect(store, assets, names, progress=lambda msg: None):
                 starts = {row[0]: (corpus.local(row[1])-timedelta(days=5)).date().isoformat()
                           for row in c.execute("SELECT asset_id,max(date) FROM prices GROUP BY asset_id")}
                 prior = c.execute("SELECT max(event_date) FROM event_records WHERE source_name='中国人民银行'").fetchone()[0]
-            instruments = [{k:a[k] for k in ("id","market","currency")} for a in assets]
             events, prices, fx, statuses = sources.collect(instruments, progress, capture=capture,
-                include_corpus=False, names=official, price_starts=starts, pboc_since=prior)
+                include_corpus=False, names=public_names, price_starts=starts, pboc_since=prior,
+                enabled=enabled)
             capture.ingest(events, prices, fx, statuses)
             return statuses, fx
         except Exception as exc:
             capture.fail(type(exc).__name__)
-            return [failure(name, exc) for name in official], None
+            return [failure(name, exc) for name in public_names], None
 
     def real_estate():
         # First-time historical rebuilding belongs to the dedicated housing command.
         result = housing_collect.collect(store, progress, discover_pages=1, latest_only=True)
-        docs = housing_collect.collect_documents(store)
-        errors = len(result["errors"]) + len(docs["errors"])
+        errors = len(result["errors"])
         return dict(status="error" if errors else "ok", count=len(result["accepted"]),
                     latest=max(result["accepted"], default=None), checked_at=core.now(),
-                    detail=f"检查公报和贷款利率，{errors} 项未更新，缺 {len(result['missing'])} 个月")
+                    detail=f"检查公报，{errors} 项未更新，缺 {len(result['missing'])} 个月")
+
+    def housing_document(kind):
+        result = housing_collect.collect_documents(store, {kind})
+        errors = result["errors"]
+        return dict(status="error" if errors else "ok", count=result["documents_accepted"],
+                    checked_at=core.now(), detail=errors[0]["error"] if errors else "已核对官方文件")
 
     def failure(name, exc):
         detail = str(exc) if isinstance(exc, (corpus.ArchiveError, sources.SourceError)) else (
@@ -223,14 +294,21 @@ def collect(store, assets, names, progress=lambda msg: None):
         return dict(name=name, status="error", count=0, detail=detail, checked_at=core.now())
 
     fx = None
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         tasks = {}
-        if official:
+        if public_names:
             tasks[pool.submit(public)] = None
+        for name in official.CHANNELS:
+            if name in names:
+                tasks[pool.submit(official.collect, store, name, instruments if name == official.SEC else [])] = name
         if HOUSING in names:
             tasks[pool.submit(real_estate)] = HOUSING
         for name in names:
-            if name in INFORMATION:
+            if name in channels.DOCS:
+                tasks[pool.submit(housing_document, channels.DOCS[name])] = name
+            elif name == broadcast.CHANNEL:
+                tasks[pool.submit(update_broadcast, data, until, pace)] = name
+            elif name in INFORMATION:
                 tasks[pool.submit(update_channel, data, INFORMATION[name], until, pace)] = name
         for task in concurrent.futures.as_completed(tasks):
             name = tasks[task]
@@ -245,4 +323,6 @@ def collect(store, assets, names, progress=lambda msg: None):
                 progress("已检查 " + name)
     for item in collected:
         item["slot"] = slots[item["name"]].isoformat()
+        if item["name"] == official.SEC:
+            item["scope"] = core.digest(official.symbols(assets))
     return combine(store.get("source_status", []), collected, slots), fx, collected

@@ -2,7 +2,7 @@
 
 One append-only receipt per successful provider page, plus a replaceable, versioned
 clean index. All query windows are half open in Asia/Shanghai, at whole seconds.
-The broadcast archive has a separate root and is never enumerated by the app.
+The broadcast archive has a separate root. Only cleaned, indexed stories are published.
 """
 import gzip
 import hashlib

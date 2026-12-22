@@ -7,7 +7,8 @@ from urllib.parse import urlparse
 from . import core, release_facts, signals
 
 OFFICIAL = {'www.pbc.gov.cn', 'www.stats.gov.cn', 'www.federalreserve.gov',
-            'www.bls.gov', 'www.bea.gov', 'www.chinamoney.com.cn'}
+            'www.bls.gov', 'api.bls.gov', 'data.bls.gov', 'www.sec.gov', 'data.sec.gov',
+            'www.bea.gov', 'www.chinamoney.com.cn'}
 PATHS = {
     '中国利率': '若实际贷款利率下调，企业续贷时的利息支出可能下降。可在下次财报核对融资成本。',
     '美元利率': '若美元利率上升，未来利润折算到今天的价值可能下降。盈利改善可能抵消这部分影响。',
@@ -29,6 +30,8 @@ def source_type(event):
     host = urlparse(event["source_url"]).hostname or ""
     if event.get("example"):
         return "示例资料", 2
+    if event.get("broadcast"):
+        return "电视新闻整理稿", 13
     if event.get("corpus", {}).get("key") == "npr":
         return "政策转引", 15
     if event.get("corpus") and event.get("kind") == "news":
@@ -48,8 +51,13 @@ def source_type(event):
 
 
 def associations(event, assets):
+    if event.get("sec_tickers"):
+        # An EDGAR record speaks for the matching issuer, not a macro factor.
+        return [dict(id=a["id"], name=a["name"], issuer=a["issuer"], basis="企业点名",
+                     factors=[], confirmed=bool(a.get("confirmed"))) for a in assets
+                if a["market"] == "US" and a["id"].upper().replace(".", "-") in event["sec_tickers"]]
     _, broad = core.relevance(event, assets)
-    if event.get("corpus"):
+    if event.get("corpus") or event.get("broadcast"):
         by_id = {a["id"]:a for a in assets}
         for m in broad:
             m["factors"] = signals.exposure(event, by_id[m["id"]], m["factors"])
@@ -63,7 +71,7 @@ def associations(event, assets):
             match["basis"] = basis
     # A company announcement mentioning the economy is not a matched story
     # about every instrument with the same broad macro tag.
-    if event.get("corpus") and any(m.get("basis") for m in matches.values()):
+    if (event.get("corpus") or event.get("broadcast")) and any(m.get("basis") for m in matches.values()):
         return [m for m in matches.values() if m.get("basis")]
     return list(matches.values())
 
@@ -79,7 +87,7 @@ def affinity(asset, match):
 
 
 def elapsed(event, cutoff):
-    stamp = event.get("released_at") or event.get("scheduled_at")
+    stamp = event.get("released_at") or event.get("accepted_at") or event.get("scheduled_at")
     if stamp:
         return (cutoff - core.dt(stamp)).total_seconds()/3600
     if event.get("date"):
@@ -103,6 +111,8 @@ def impact(event, story, age):
         return 20 if KEY_EVENTS.search(headline) else 15
     if kind == "policy":
         return 21 if signals.DATA.search(headline) or KEY_EVENTS.search(headline) else 16
+    if event.get("sec_tickers"):
+        return 19
     value = {"业务进展": 19, "行情变化": 4, "预期或观点": 8, "数据与政策": 19}.get(story, 9)
     if story == "预期或观点":
         return value
@@ -159,6 +169,16 @@ def path_for(event, factor, theme, lead, story):
     headline = event["title"]
     if event.get("status") == "conflict":
         return "先核对相互冲突的来源，当前暂停判断。"
+    if event.get("sec_tickers"):
+        if event.get("form", "").endswith("/A"):
+            return "这是修订文件。先核对修订说明，再与原申报逐项比较。"
+        if event.get("form") in ("8-K", "6-K"):
+            return "打开申报原件，核对事项发生日和附件，再判断是否改变现金流或经营预期。"
+        return "申报索引未列出财务结果。查原件的收入、经营现金流和风险因素，按相同报告期比较。"
+    if event.get("fed_statement"):
+        return "对照上次声明，分清本次目标利率区间与未来政策措辞，再核对企业的美元融资期限。"
+    if event["id"].startswith("us-fed-bcreg"):
+        return "先确认提案或终稿、适用银行与生效时间，再核对资本约束和信贷成本。"
     if factor == "中国利率" and release_facts.lpr(event):
         if theme:
             return "LPR 是贷款报价，存款利率由银行另行公布。续存前核对同期限挂牌利率和提前支取条件。"
@@ -278,6 +298,8 @@ def rank(event, profile, matches, cutoff):
                 else "行业" if any(m.get("basis") == "行业点名" for m in matches)
                 else "宏观" if factors or event.get("kind") in ("policy", "calendar") else "市场")
     story = signals.kind_of_story(title, event.get("quote", ""), factors)
+    if event.get("sec_tickers"):
+        story = "公司申报"
     if event.get("repo_changes"):
         story = "同期限利率变化"
     elif event.get("kind") == "calendar":
@@ -389,6 +411,8 @@ def body_facts(e):
 
 
 def signature(e):
+    if e.get("sec_tickers") or e["id"].startswith("us-fed-"):
+        return ("official", e["id"])
     if e.get("kind") not in ("news", "policy") or e.get("status") == "conflict":
         return (e["id"],)
     title = normalized_title(e["title"])
@@ -551,7 +575,7 @@ def explain_order(events):
 def shortlist(events, *, lpr_evidence=None):
     """Greedy rerank of the first ten. Repeated subjects cost attention, not credibility."""
     def order(e):
-        stamp = e.get("released_at") or e.get("scheduled_at")
+        stamp = e.get("released_at") or e.get("accepted_at") or e.get("scheduled_at")
         return -e["score"], -(core.dt(stamp).timestamp() if stamp else 0), e["id"]
     events = group_releases(events, order, lpr_evidence or {})
     unique, publishers = {}, {}

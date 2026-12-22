@@ -81,7 +81,8 @@ def subject(event):
             or host in {"pbc.gov.cn", "www.pbc.gov.cn", "www.stats.gov.cn", "www.chinamoney.com.cn"}):
         return "CN", "中国官方发布"
     if (source in {"Federal Reserve", "BEA", "BLS", "纽约联储经济日历"}
-            or host in {"www.federalreserve.gov", "www.bls.gov", "www.bea.gov", "www.newyorkfed.org"}):
+            or host in {"www.federalreserve.gov", "www.bls.gov", "www.bea.gov", "www.newyorkfed.org",
+                        "www.sec.gov", "data.sec.gov", "api.bls.gov", "data.bls.gov"}):
         return "US", "美国官方发布"
     if re.search(r"中美|美中关系|人民币兑美元|美元兑人民币|USD[/ ]?CN[HY]", title, re.I):
         return "both", "跨境市场"

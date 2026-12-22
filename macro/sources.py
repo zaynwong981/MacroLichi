@@ -26,6 +26,9 @@ ALLOWED = {
     "api.so-gov.cn",  # Public search API linked by the NBS website.
     "www.bea.gov",
     "www.bls.gov",
+    "api.bls.gov",
+    "www.sec.gov",
+    "data.sec.gov",
     "www.newyorkfed.org",
     "www.pbc.gov.cn",
     "www.chinamoney.com.cn",
@@ -77,6 +80,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def secret(name):
     if os.environ.get("MACROLICHI_OFFLINE_DEMO") == "1":
         return ""
+    if name == "TUSHARE_TOKEN" and os.environ.get("MACROLICHI_FREE_SOURCES") == "1":
+        return ""
     if os.environ.get(name):
         return os.environ[name]
     p = ROOT / ".env.local"
@@ -95,6 +100,8 @@ def request(url, payload=None, headers=None, timeout=18, form=False, *, raw_byte
     if os.environ.get("MACROLICHI_OFFLINE_DEMO") == "1":
         raise SourceError("离线合成体验模式不连接数据源或模型服务")
     parsed = urlparse(url)
+    if parsed.hostname == "api.tushare.pro" and os.environ.get("MACROLICHI_FREE_SOURCES") == "1":
+        raise SourceError("免费数据模式已禁用 Tushare 联网")
     if (
         parsed.scheme != "https"
         or parsed.hostname not in ALLOWED
@@ -900,11 +907,13 @@ def yahoo_prices(asset, start=None, end=None):
     return valid
 
 
-def market_data(asset, start=None, end=None):
+def market_data(asset, start=None, end=None, *, hk_primary=True, hk_fallback=True):
     end = _window_datetime(end, dt(now()).astimezone(CN) if end is None else None)
     start = _window_datetime(start, end - timedelta(days=120))
     out = []
-    if asset["market"] == "US":
+    if asset["market"] == "HK" and not hk_primary and not hk_fallback:
+        raise SourceError("港股行情来源已关闭")
+    if asset["market"] == "US" or (asset["market"] == "HK" and not hk_primary):
         return yahoo_prices(asset, start, end)
     else:
         api = "daily" if asset["market"] == "A" else "hk_daily"
@@ -922,6 +931,8 @@ def market_data(asset, start=None, end=None):
                     _HK_RETRY_AFTER = time.monotonic() + 3600
                     rows = tus(api, args, "ts_code,trade_date,close")
             except SourceError as error:
+                if not hk_fallback:
+                    raise
                 fallback = yahoo_prices(asset, start, end)
                 for p in fallback:
                     p["fallback_note"] = str(error)
@@ -1001,7 +1012,8 @@ def corpus_range(api, start, end):
 
 
 def collect(assets, progress=lambda x: None, capture=None, since=None, *,
-            names=None, include_corpus=True, price_starts=None, pboc_since=None):
+            names=None, include_corpus=True, price_starts=None, pboc_since=None, enabled=None):
+    from . import channels
     tasks = {
         "Fed 日历": fed_events,
         "国家统计局日历": nbs_events,
@@ -1010,10 +1022,21 @@ def collect(assets, progress=lambda x: None, capture=None, since=None, *,
         "央行公告": lambda: pboc_events(pboc_since),
         "H.10 汇率": fx_data,
     }
+    if enabled is not None:
+        tasks = {k:v for k,v in tasks.items() if k in enabled}
+        if channels.NYFED not in enabled:
+            if "BLS 日历" in tasks:
+                tasks["BLS 日历"] = bls_primary
+        elif "BLS 日历" not in enabled:
+            tasks[channels.NYFED] = nyfed_events
     for api in (["npr", "news", "major_news"] if include_corpus else []):
         tasks["Tushare " + api] = lambda a=api: corpus_range(a, since, now()) if since else corpus_events(a)
     for a in assets:
-        tasks["行情 " + a["id"]] = lambda asset=a: market_data(asset, (price_starts or {}).get(asset["id"]))
+        if enabled is not None and not channels.price_allowed(a, enabled):
+            continue
+        tasks["行情 " + a["id"]] = lambda asset=a: market_data(
+            asset, (price_starts or {}).get(asset["id"]), hk_primary=enabled is None or channels.HK in enabled,
+            hk_fallback=enabled is None or channels.HK_PUBLIC in enabled)
     if names is not None:
         tasks = {k: v for k, v in tasks.items() if k in names}
     events = []
