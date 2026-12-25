@@ -32,17 +32,10 @@ MODELS = {
 
 @contextmanager
 def connect(store):
-    # macOS SQLite can return SQLITE_IOERR_LOCK if a read-only file descriptor
-    # owns a shared lock and another thread opens the same database for writing.
-    # Match Store's open mode and enforce read-only SQL on this connection.
-    c = store.connect()
-    try:
+    with store.connect() as c:
         c.execute('PRAGMA query_only=ON')
         c.execute('BEGIN')
         yield c
-    finally:
-        c.rollback()
-        c.close()
 
 
 def overview(store):

@@ -3,11 +3,10 @@
 import argparse
 import json
 import os
-import sqlite3
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from macro import core, governance, portfolio, refresh
+from macro import database, core, governance, portfolio, refresh
 from macro.service import Service
 
 
@@ -22,8 +21,7 @@ def main():
     backup.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(backup.parent, 0o700)
     if db.exists():
-        with sqlite3.connect(db) as source, sqlite3.connect(backup) as dest:
-            source.backup(dest)
+        database.backup(db, backup)
         os.chmod(backup, 0o600)
     service = Service(root)
     governance.close_stale_runs(service.store)

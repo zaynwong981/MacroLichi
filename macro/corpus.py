@@ -11,7 +11,6 @@ import json
 import os
 import re
 import shutil
-import sqlite3
 import tempfile
 import time
 import zlib
@@ -20,7 +19,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import core, governance, sources
+from . import database, core, governance, sources
 
 FLASH = {
     "sina": "新浪财经", "wallstreetcn": "华尔街见闻", "10jqka": "同花顺",
@@ -104,10 +103,7 @@ def connect(data, key, write=False):
         if directory.is_symlink() or directory.parent.is_symlink() or db.is_symlink():
             raise ArchiveError("归档路径不能是符号链接")
         os.chmod(directory, 0o700)
-    c = sqlite3.connect(db.resolve().as_uri() + ("?mode=rwc" if write else "?mode=ro"),
-                        uri=True, timeout=20)
-    c.row_factory = sqlite3.Row
-    try:
+    with database.connection(db, mode="rwc" if write else "ro", timeout=20) as c:
         if write:
             os.chmod(db, 0o600)
             c.execute("PRAGMA journal_mode=WAL")
@@ -131,8 +127,6 @@ def connect(data, key, write=False):
                     id INTEGER PRIMARY KEY, checked TEXT NOT NULL, since TEXT, until TEXT, reason TEXT);
             """)
         yield c
-    finally:
-        c.close()
 
 
 def request_page(key, since, until, offset=0, limit=None, *, timeout=32, publisher=None):

@@ -4,14 +4,13 @@
 import argparse
 import json
 import os
-import sqlite3
 import sys
 from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from macro import backfill, core
+from macro import database, backfill, core
 from macro.store import Store
 
 
@@ -21,8 +20,7 @@ def backup_database(root, job_id):
     destination.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(destination.parent, 0o700)
     if source_path.exists() and not destination.exists():
-        with sqlite3.connect(source_path) as source, sqlite3.connect(destination) as target:
-            source.backup(target)
+        database.backup(source_path, destination)
         os.chmod(destination, 0o600)
     return destination
 

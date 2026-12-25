@@ -1,18 +1,9 @@
 import json
 import os
-import sqlite3
 from pathlib import Path
 from datetime import timedelta
+from . import database
 from .core import UTC, now, digest, dt, price_version
-
-
-class ClosingConnection(sqlite3.Connection):
-    """Preserve SQLite commit/rollback semantics and release handles promptly."""
-    def __exit__(self, *args):
-        try:
-            return super().__exit__(*args)
-        finally:
-            self.close()
 
 
 class Store:
@@ -54,15 +45,7 @@ class Store:
         initialize_archive(self)
 
     def connect(self):
-        # Use the same connection mode as the running app and enforce query-only
-        # on this handle. mode=rw also prevents creating a missing file.
-        path = self.path.resolve().as_uri()+"?mode=rw" if self.read_only else self.path
-        c = sqlite3.connect(path, uri=self.read_only, timeout=15, factory=ClosingConnection)
-        if self.read_only:
-            c.execute("PRAGMA query_only=ON")
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA foreign_keys=ON")
-        return c
+        return database.transaction(self.path, query_only=self.read_only)
 
     def get(self, key, default=None):
         with self.connect() as c:

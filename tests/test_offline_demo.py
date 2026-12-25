@@ -29,7 +29,7 @@ class OfflineDemoTests(unittest.TestCase):
                     return connection
 
                 try:
-                    with patch('macro.demo.sqlite3.connect', side_effect=capture):
+                    with patch.object(sqlite3, "connect", side_effect=capture):
                         if state == 'marked':
                             demo.prepare(store.path.parent.parent)
                         else:

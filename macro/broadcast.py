@@ -7,12 +7,11 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
-from . import core, corpus
+from . import database, core, corpus
 
 KEY = "broadcast"
 VERSION = "broadcast-1"
@@ -74,9 +73,7 @@ def _connect(data, write=False):
         raise corpus.ArchiveError("联播整理索引不能使用符号链接")
     if write:
         p.parent.mkdir(mode=0o700, exist_ok=True)
-    db = sqlite3.connect(p.resolve().as_uri() + ("?mode=rwc" if write else "?mode=ro"), uri=True, timeout=5)
-    db.row_factory = sqlite3.Row
-    try:
+    with database.connection(p, mode="rwc" if write else "ro", timeout=5) as db:
         if write:
             os.chmod(p, 0o600)
             db.executescript("""
@@ -88,8 +85,6 @@ def _connect(data, write=False):
                 CREATE INDEX IF NOT EXISTS story_day ON stories(day,pos,part);
             """)
         yield db
-    finally:
-        db.close()
 
 
 def _id(day, title, text):

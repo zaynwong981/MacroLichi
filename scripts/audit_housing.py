@@ -4,11 +4,10 @@ import argparse
 import gzip
 import hashlib
 import json
-import sqlite3
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from macro import housing
+from macro import database, housing
 
 FIELDS=('month','city','market','area','mom','yoy','extra','extra_label','base_year')
 
@@ -16,8 +15,7 @@ FIELDS=('month','city','market','area','mom','yoy','extra','extra_label','base_y
 def audit(root):
     path=Path(root).resolve()/'data'/'macro.sqlite3'
     result=dict(months=0,facts=0,official_nulls=0,raw_replayed=0,errors=[])
-    with sqlite3.connect(f'file:{path}?mode=ro',uri=True) as c:
-        c.row_factory=sqlite3.Row
+    with database.connection(path, mode="ro") as c:
         releases=c.execute('''SELECT * FROM (SELECT *,ROW_NUMBER() OVER
           (PARTITION BY month ORDER BY julianday(known_at) DESC,rowid DESC) AS rank
           FROM housing_releases) WHERE rank=1 ORDER BY month''').fetchall()
