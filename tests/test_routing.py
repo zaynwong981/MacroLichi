@@ -148,3 +148,39 @@ class Routing(unittest.TestCase):
             for dist in event["housing_counts"]:
                 self.assertEqual(sum(v for k,v in dist.items() if k != "name"), 70)
             self.assertNotIn("深圳", json.dumps(evidence.event_material(event, {}), ensure_ascii=False))
+
+    def test_hidden_securities_do_not_vote_in_event_or_period_research(self):
+        from macro import briefing
+        raw = dict(portfolio.baseline(), selection_mode="custom", selected_ids=["TSLA"])
+        event = dict(id="mixed", country="US", title="业绩披露", kind="news",
+                     matches=[dict(id=t, basis="企业点名") for t in ("600036.SH", "TSLA")])
+        with self.subTest(scope="event"):
+            self.assertEqual([x["id"] for x in evidence.targets(dict(profile=raw), event)], ["TSLA"])
+            self.assertEqual(routing.select(raw, event), routing.select(portfolio.effective(raw), event))
+            self.assertEqual(routing.select(raw, event)["market"], "US")
+        with tempfile.TemporaryDirectory() as d:
+            demo.prepare(d)
+            svc = Service(d)
+            report = dict(svc.store.report(), profile=raw)
+            for period in ("month", "year"):
+                with self.subTest(scope=period):
+                    brief, route = briefing.build(svc.store, report, period, preview=True)
+                    self.assertEqual(route["market"], "US")
+                    self.assertEqual(route, briefing.build(svc.store, dict(report, profile=portfolio.effective(raw)),
+                                                           period, preview=True)[1])
+                    self.assertEqual([item["id"] for item in brief["prices"]], ["TSLA"])
+
+    def test_one_company_mention_does_not_change_a_different_targets_market(self):
+        p = selection("TSLA", "AAPL")
+        weak = dict(id="AAPL", basis="主题匹配")
+        strong = dict(id="TSLA", basis="企业点名")
+        event = dict(id="policy", title="中国央行调整利率", country="CN", kind="policy", matches=[weak])
+        baseline = routing.select(p, event)["styles"]
+        for matches in ([weak, strong], [strong, weak]):
+            mixed = dict(event, matches=matches)
+            route = routing.select(p, mixed)
+            orders = {r["id"]:r for r in route["orders"]}
+            self.assertEqual(orders["AAPL"]["styles"], baseline)
+            self.assertEqual(orders["AAPL"]["market"], "CN")
+            self.assertEqual(orders["TSLA"]["market"], "US")
+            self.assertEqual(list(model.visible_styles(p, mixed, weak)), baseline)

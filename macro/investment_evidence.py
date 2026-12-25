@@ -119,12 +119,10 @@ def targets(report, event):
         return [dict(id="", name="住宅市场", role="", basis="70 城统计", factors=[], confirmed=False,
                      note="分开看新房与二手房的环比变化。城市指数不能替代单套估价，贷款重定价日期还需核对合同。"
                           "仅用各类涨跌城市数解读，关注城市和房产档案留在本机。", horizon="")]
-    assets = {a["id"]: a for a in p["assets"]}
+    assets, matches = investor_selection.research_scope(p, event)
     result = []
-    for m in event.get("matches", []):
-        a = assets.get(m["id"])
-        if not a or p.get("selection_mode") in ("general", "cash"):
-            continue
+    for identifier, m in matches.items():
+        a = assets[identifier]
         basis = m.get("basis") or "主题匹配"
         held = feed.held(a)
         factors = [f for f in m.get("factors", []) if f in core.FACTORS]

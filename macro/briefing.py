@@ -151,7 +151,7 @@ def _prices(store, assets, start, end, cutoff, preview):
 
 def _collect(store, report, period, windows, cutoff, preview):
     profile = report["profile"]
-    assets = [] if period == "day" else profile["assets"]
+    assets = profile["assets"]
     cash = period != "day" and profile.get("selection_mode") == "cash"
     candidates, days = [], set()
     stats = dict(channels=0, partial=[], scanned=0, limit=LIMITS[period])
@@ -254,7 +254,7 @@ def _collect(store, report, period, windows, cutoff, preview):
 
 
 def _methods(rows, profile, period):
-    assets = [] if period == "day" else profile["assets"]
+    assets = profile["assets"]
     markets = {a["market"] for a in assets}
     topics = Counter(r["topic"] for r in rows)
     key = topics.most_common(1)[0][0] if topics else "cycle"
@@ -284,8 +284,10 @@ def build(store, report, period, anchor="", *, preview=False):
     cutoff = core.dt(report["cutoff"])
     start, end = bounds(period, anchor, cutoff)
     windows = list(slices(start, end, period))
+    # Resolve the scope once for retrieval, prices, the roster and model materials.
+    assets = [] if period == "day" else portfolio.selected(report["profile"])
+    report = dict(report, profile=dict(report["profile"], assets=assets))
     rows, stats = _collect(store, report, period, windows, cutoff, preview)
-    assets = [] if period == "day" else report["profile"]["assets"]
     prices = _prices(store, assets, start, end, cutoff, preview)
     for p in prices:
         p["links"] = [dict(id=r["id"], basis=r["links"][p["id"]]) for r in rows

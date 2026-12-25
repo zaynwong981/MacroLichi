@@ -121,29 +121,32 @@ def subject(event):
     return {"CN": ("CN", "中国市场"), "US": ("US", "美国市场")}.get(region, ("both", "市场未明确"))
 
 
-def _groups(profile, event, asset):
-    """No matched target means that unrelated holdings have no vote."""
-    ordinary = profile.get("selection_mode") not in ("cash", "general") and event.get("kind") != "housing"
-    assets = {a["id"]:a for a in profile.get("assets", ())} if ordinary else {}
-    matches = [m for m in event.get("matches", ()) if m.get("id") in assets]
-    markets = {a.get("market") for a in assets.values()}
-    home, label = subject(event)
-    if not asset or not matches:
-        return home, label
-    if asset and portfolio.china_listing(asset):
+def research_scope(profile, event):
+    """Only currently selected, matched securities can become event targets."""
+    assets = {} if event.get("kind") == "housing" else {
+        a["id"]: a for a in portfolio.selected(profile)
+    }
+    matches = {m["id"]: m for m in event.get("matches", ()) if m.get("id") in assets}
+    return assets, matches
+
+
+def _groups(markets, event, asset, basis, home):
+    if not asset:
+        return home
+    if portfolio.china_listing(asset):
         return "both", "美股上市 · 中国业务"
     if asset.get("market") == "HK":
         return "both", "港股标的"
     if "A" in markets and "US" in markets:
         return "both", "A 股与美股组合"
-    if not any(m.get("basis") in {"企业点名", "正文提及", "行业点名"} for m in matches) and (
+    if basis not in {"企业点名", "正文提及", "行业点名"} and (
             event.get("kind") in {"calendar", "policy"} or topic(event) in MACRO):
-        return home, label
+        return home
     if asset.get("market") == "A":
         return "CN", "A 股标的"
     if asset.get("market") == "US":
         return "US", "美股标的"
-    return home, label
+    return home
 
 
 def order(key, market, lead):
@@ -177,16 +180,18 @@ def select(profile, event, targets=()):
     key = topic(event)
     if profile.get("selection_mode") == "cash" and key in {"business", "value", "consumer", "trend"}:
         key = "cash"
-    region = subject(event)[0]
-    by_id = {a["id"]: a for a in profile.get("assets", ())}
-    if profile.get("selection_mode") in ("general", "cash") or event.get("kind") == "housing":
-        by_id = {}
+    home = subject(event)
+    assets, matches = research_scope(profile, event)
+    markets = {a["market"] for a in assets.values()}
     if not targets:
-        targets = [m for m in event.get("matches", ()) if m.get("id") in by_id] or [{"id": ""}]
+        targets = list(matches.values()) or [{"id": ""}]
     orders = []
     for target in targets:
-        asset = by_id.get(target["id"])
-        group, reason = _groups(profile, event, asset)
+        identifier = target["id"]
+        match = matches.get(identifier)
+        asset = assets.get(identifier) if match else None
+        basis = match.get("basis") if match else None
+        group, reason = _groups(markets, event, asset, basis, home)
         lens = key
         if asset:
             industry = " ".join(str(asset.get(k) or "") for k in ("name", "industry"))
@@ -194,7 +199,7 @@ def select(profile, event, targets=()):
             if fit and (key == "business" or (fit == "margin" and key in ("credit", "liquidity")
                                                and not event.get("id", "").startswith("pboc-omo-"))):
                 lens = fit
-        lead = _lead(event, asset, region, key, target.get("basis"))
+        lead = _lead(event, asset, home[0], key, basis)
         orders.append(dict(id=target["id"], market=group, reason=reason, theme=ORDERS[lens][0],
                            styles=order(lens, group, lead)))
     return dict(orders[0], orders=orders)
