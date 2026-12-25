@@ -74,7 +74,7 @@ def nearby_publishers(c, proof):
         for nearby in (at-distance*corpus.DAY, at+distance*corpus.DAY):
             for (src,) in c.execute("SELECT DISTINCT publisher FROM articles WHERE published=?",
                                     (corpus.stamp(nearby),)):
-                if (src not in proof.publishers and src not in proof.offsets
+                if (src not in proof.publishers and proof.next_offset(src) == 0
                         and src and src != "来源未标注"):
                     weights[src] += 15-distance
     return sorted(weights, key=lambda src: (-weights[src], src))[:16]
@@ -122,17 +122,18 @@ def publisher_overlaps(proof, src, target):
     The filtered short page only tells us where to probe. It never adds rows
     to the evidence. A contradictory tail is not usable even as a hint.
     """
-    totals = proof.publisher_totals.get(src, set())
-    if len(totals) != 1 or proof.next_offset(src) is not None:
+    cursor = proof.cursor(src)
+    total = cursor.total
+    if total is None or cursor.next_offset is not None:
         return
-    total = next(iter(totals))
     if not proof.publisher_rows[src] < total <= target:
         return
     cap = corpus.CAP[KEY]
     stop = min(total, 16*cap)
     # Try the ordinary publisher page boundaries first. A provider can return
     # 800 rows by default, although an explicit request is limited to 400.
-    starts = [(max(0, edge-cap//2), cap) for edge in sorted(proof.offsets[src])
+    normal = dict(cursor.boundaries)
+    starts = [(max(0, edge-cap//2), cap) for edge in normal
               if 0 < edge < stop]
     # A later invocation can continue past the 48-page allowance. Prefer
     # non-aligned boundaries when earlier passes leave a small residue.
@@ -145,11 +146,10 @@ def publisher_overlaps(proof, src, target):
     for offset, size in dict.fromkeys(starts):
         if proof.publisher_rows[src] >= total or proof.covered >= target:
             break
-        if (src, offset, size) not in proof.publisher_overlaps:
+        if not cursor.probed(offset, size):
             yield offset, size
     # Only for a few remaining rows, try shifted windows with the provider's
     # observed default. An explicit page size is never set above the cap.
-    normal = proof.offsets[src]
     step = normal.get(0)
     if not step or step <= cap or not 1 <= total-proof.publisher_rows[src] <= 10:
         return
@@ -158,7 +158,7 @@ def publisher_overlaps(proof, src, target):
     for offset in dict.fromkeys([*middle, *tail]):
         if proof.publisher_rows[src] >= total or proof.covered >= target:
             break
-        if offset not in normal and (src, offset, None) not in proof.publisher_overlaps:
+        if offset not in normal and not cursor.probed(offset, None):
             yield offset, None
 
 

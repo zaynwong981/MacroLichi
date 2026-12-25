@@ -31,6 +31,15 @@ def reply(key, lo, hi, rows=(), more=False):
             json.dumps(dict(code=0, data=data)).encode(), data)
 
 
+def publisher_page(proof, src, offset, indices, *, more=False, width=None):
+    """Feed the same receipt shape as a resumed publisher pull, including real overlaps."""
+    params = dict(src=src, start_date=proof.ts, end_date=proof.ts, offset=offset)
+    if width:
+        params["limit"] = width
+    rows = [[str(i), "合成", proof.ts, src, ""] for i in indices]
+    proof.merge("major_news", params, reply("major_news", START, START+corpus.SECOND, rows, more)[2])
+
+
 class ArchiveCLI(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -498,6 +507,54 @@ class ArchiveCLI(unittest.TestCase):
         self.assertTrue(check["audit"]["ok"])
         self.assertEqual(check["audit"]["ties"],log[-1]["audit"]["ties"])
 
+    def test_supplementary_pages_cannot_move_an_open_or_completed_cursor(self):
+        key, src, ts = "major_news", "甲社", corpus.stamp(START)
+        rows = [[s, "合成", ts, src, ""] for s in "ABCD"]
+        for extra in ({"limit": 400}, {"end_date": corpus.stamp(START+corpus.DAY)}, {}, {"offset": 4}):
+            with self.subTest(extra=extra):
+                proof = corpus.SecondProof(ts)
+                def observe(items, more=False, **fields):
+                    params = dict(dict(start_date=ts, end_date=ts, src=src), **fields)
+                    proof.merge(key, params, reply(key, START, START+corpus.SECOND, items, more)[2])
+                observe(rows[:2], True)
+                observe(rows[:1], **extra)
+                self.assertEqual(proof.next_offset(src), 2, "补查页不能提前结束正常翻页")
+                observe(rows[1:3], True, offset=2)
+                self.assertEqual(proof.next_offset(src), 4, "提前查过的补查页不能替代正常末页")
+                observe(rows[2:], offset=4)
+                self.assertIsNone(proof.next_offset(src))
+                observe(rows[:3], True, **extra)
+                self.assertIsNone(proof.next_offset(src), "结束后不能因重放或交叉页重新开始")
+                self.assertEqual(proof.covered, 4)
+
+    def test_equal_global_total_cannot_hide_a_publisher_shortfall(self):
+        key, src, ts = "major_news", "甲社", corpus.stamp(START)
+        folder = corpus.location(self.data, key)
+        until = START + corpus.SECOND
+        rows = [[s, "合成", ts, src, ""] for s in "ABC"]
+        with corpus.connect(self.data, key, True) as c:
+            def save(items, offset, more, filtered):
+                query, raw, data = reply(key, START, until, items, more)
+                query["params"]["offset"] = offset
+                if filtered:
+                    query["params"]["src"] = src
+                final = not filtered and not more
+                corpus.save_page(c, folder, key, query, raw, data, "2026-04-02T06:00:00+00:00",
+                                 START if final else None, until if final else None)
+            save(rows[:2], 0, True, False)
+            save(rows[2:], 2, False, False)
+            save(rows[:2], 0, True, True)
+            save(rows[1:], 2, False, True)  # A B / B C. The filtered tail says four, not three.
+        manifest = folder / receipts.FILENAME
+        manifest.write_bytes(b"previous")
+        code, logs = self.command("--source", key, "--since", ts, "--until", corpus.stamp(until),
+                                  "--manifest", "--verify", "--all-rows")
+        self.assertEqual(code, 1, "出版方回执冲突时不得签发完整清单")
+        self.assertEqual(logs[-1]["unresolved_ties"], 1)
+        self.assertIn("出版方", logs[-1]["tie_examples"][0]["issue"])
+        self.assertEqual(manifest.read_bytes(), b"previous")
+        self.fetch.assert_not_called()
+
     def test_full_grouped_page_still_requires_single_second_confirmation(self):
         src = "测试源"
         ts = corpus.stamp(START)
@@ -638,10 +695,9 @@ class ArchiveCLI(unittest.TestCase):
         self.assertTrue(logs[-1]["manifest_skipped"])
         with corpus.connect(self.data, key) as c:
             proof = corpus.second_proof(c, folder, key, t)
-            self.assertEqual(proof.offsets, {"甲社": {0: 2, 2: None}})
-            self.assertEqual(proof.publisher_totals, {"甲社": {4}})
+            self.assertIsNone(proof.next_offset("甲社"))
             self.assertEqual(proof.publisher_rows["甲社"], 3)
-            self.assertEqual(proof.publisher_overlaps, {("甲社", 0, 400)})
+            self.assertEqual(next(cli.archive_publishers.publisher_overlaps(proof, "甲社", 4)), (0, 350))
         status, logs = self.command(*cmd)
         self.assertEqual((status, logs[-1]["articles"]), (0, 4))
         self.assertEqual([(x.args[3],x.args[4]) for x in self.fetch.call_args_list],
@@ -661,32 +717,29 @@ class ArchiveCLI(unittest.TestCase):
         for n in (1, 2, 1):
             p.merge("major_news", params, reply("major_news", START, START+corpus.SECOND, [row]*n)[2])
         self.assertEqual((p.publishers[src],p.publisher_rows[src],p.covered), (1,2,2))
-        p.offsets[src] = {0:800, 800:None}
-        p.publisher_totals[src] = {967}
+        p = corpus.SecondProof(ts)
+        publisher_page(p, src, 0, range(800), more=True)
+        publisher_page(p, src, 800, range(790,957))
         overlaps = cli.archive_publishers.publisher_overlaps
         self.assertEqual(next(overlaps(p,src,1000)), (600,400))
         self.assertEqual(list(overlaps(p,src,900)), [])
-        p.publisher_totals[src].add(965)
+        publisher_page(p, src, 800, range(790,955))
         self.assertEqual(list(overlaps(p,src,1000)), [])
 
     def test_large_publisher_resumes_on_unused_boundaries_in_bounded_batches(self):
         src = "甲社"
         proof = corpus.SecondProof(corpus.stamp(START))
-        proof.publishers[src] = proof.publisher_rows[src] = 4882
-        proof.counts[b"sample"] = 4882
-        proof.offsets[src] = {**{i:800 for i in range(0,4800,800)},4800:None}
-        proof.publisher_totals[src] = {4896}
+        for start in range(0,4800,800):
+            publisher_page(proof, src, start, range(start, start+800), more=True)
+        publisher_page(proof, src, 4800, range(4786,4882))
         attempts = []
 
         def fetch(c, directory, key, proofs, offset, size, before, progress, stats, timeout, publisher=None):
             if publisher != src:
                 return
             attempts.append((offset,size))
-            proof.publisher_overlaps.add((src,offset,size))
+            publisher_page(proof, src, offset, range(4882,4896) if size == 375 else [], width=size)
             stats["pages"] += 1
-            if size == 375:
-                proof.counts[b"other"] = 14
-                proof.publisher_rows[src] += 14
 
         check = dict(second=proof.ts,expected=4896,unresolved=True)
         with patch.object(corpus,"tied_seconds",return_value=[check]), \
@@ -705,22 +758,18 @@ class ArchiveCLI(unittest.TestCase):
     def test_default_width_probes_cannot_change_ordinary_pagination(self):
         src = "甲社"
         proof = corpus.SecondProof(corpus.stamp(START))
-        proof.publishers[src] = proof.publisher_rows[src] = 914
-        proof.counts[b"example"] = 914
-        proof.offsets[src] = {0:800, 800:None}
-        proof.publisher_totals[src] = {916}
+        publisher_page(proof, src, 0, range(800), more=True)
+        publisher_page(proof, src, 800, range(798,914))
         probes = cli.archive_publishers.publisher_overlaps
         pages = list(probes(proof, src, 916))
         self.assertEqual([offset for offset, width in pages if width is None], [400,116])
-        proof.publisher_overlaps.update((src,o,w) for o,w in pages if w)
-        params = dict(src=src, start_date=proof.ts, end_date=proof.ts, offset=400)
-        row = ["甲","合成",proof.ts,src,""]
-        proof.merge("major_news", params, reply("major_news",START,START+corpus.SECOND,[row])[2])
-        self.assertEqual(proof.offsets[src],{0:800,800:None})
-        self.assertEqual(proof.publisher_totals[src],{916})
+        for offset, width in pages:
+            if width:
+                publisher_page(proof, src, offset, [0], width=width)
+        publisher_page(proof, src, 400, [0])
         self.assertEqual(list(probes(proof,src,916)),[(116,None)])
         self.assertIsNone(proof.next_offset(src))
-        proof.publisher_rows[src] = 916
+        publisher_page(proof, src, 116, [914, 915])
         self.assertEqual(list(probes(proof,src,916)),[])
 
     def test_sparse_group_can_include_a_missing_adjacent_publisher(self):
@@ -734,7 +783,7 @@ class ArchiveCLI(unittest.TestCase):
         with corpus.connect(self.data,key,True) as c:
             groups=list(cli.archive_publishers.grouped_requests(c,[p1,p2]))
             self.assertEqual(groups,[(source,[p1,p2]),("其他社",[p1,p2])])
-            p1.offsets[source]={0:None}
+            publisher_page(p1, source, 0, [0])
             self.assertNotIn(source,[s for s,_ in cli.archive_publishers.grouped_requests(c,[p1,p2])])
 
     def test_cross_offset_starts_are_distinct_in_bounds_and_budgeted(self):
@@ -791,7 +840,7 @@ class ArchiveCLI(unittest.TestCase):
         t=corpus.stamp(START)
         proof=corpus.SecondProof(t)
         proof.publishers["已见"]=1
-        proof.offsets["已查"]={0:None}
+        publisher_page(proof, "已查", 0, [])
         with corpus.connect(self.data,key,True) as c:
             for n,src in [(1,"已见"),(1,"已查"),(2,"更近"),(-10,"更远"),(15,"太远")]:
                 lo=START+n*corpus.DAY

@@ -401,6 +401,59 @@ def summary(c):
         max(covered_until) through,coalesce(sum(raw_bytes),0) raw_bytes FROM pages""").fetchone())
 
 
+class PublisherCursor:
+    """One publisher at one second. Only a contiguous ordinary page advances the cursor."""
+
+    def __init__(self):
+        self._steps = {}
+        self._totals = set()
+        self._probes = set()
+        self._next = 0
+
+    @property
+    def next_offset(self):
+        return self._next
+
+    @property
+    def boundaries(self):
+        return tuple(self._steps.items())
+
+    @property
+    def total(self):
+        return next(iter(self._totals)) if len(self._totals) == 1 else None
+
+    def contradictory(self, observed):
+        # A publisher tail is a cross-check only. It cannot supply missing rows.
+        return bool(self._totals and self._totals != {observed})
+
+    def probed(self, offset, width):
+        return (offset, width) in self._probes
+
+    def observe(self, params, count, more):
+        offset, width = params.get("offset", 0), params.get("limit")
+        full = more or count >= (width or CAP["major_news"])
+        if params["start_date"] != params["end_date"]:
+            # A short batch can finish an unopened second, but cannot truncate
+            # an existing chain or prove a publisher total for any one second.
+            if not full and self._next == 0:
+                self._next = None
+            return
+        if width or (offset != self._next and offset not in self._steps):
+            self._probes.add((offset, width))
+            return
+        if offset in self._steps:
+            # Replaying an ordinary page cannot overwrite the first checkpoint.
+            if self._steps[offset] is None and not full:
+                self._totals.add(offset + count)
+            return
+        if full and not count:
+            raise ArchiveError("出版方分页无进展")
+        self._steps[offset] = count if full else None
+        self._next = offset + count if full else None
+        if not full:
+            self._totals.add(offset + count)
+
+
 class SecondProof:
     """Evidence for one crowded second. Overlapping receipts are not disjoint pages."""
 
@@ -410,9 +463,7 @@ class SecondProof:
         self.matched_ids = set()
         self.publishers = Counter()
         self.publisher_rows = Counter()
-        self.publisher_totals = {}
-        self.publisher_overlaps = set()
-        self.offsets = {}
+        self._publishers = {}
         self.overlaps = set()
         self.batches = set()
 
@@ -447,37 +498,24 @@ class SecondProof:
         self.counts |= current
         if key == "major_news" and params.get("src"):
             src = params["src"]
-            offset = params.get("offset", 0)
-            checkpoints = self.offsets.setdefault(src, {})
-            n = len(data["items"])
-            full = data.get("has_more") or n >= (params.get("limit") or CAP[key])
             if params["start_date"] != params["end_date"]:
                 self.batches.add((src, params["start_date"], params["end_date"]))
-                # A full multi-day page never proves any one publisher's pagination.
-                if full:
-                    return
-            elif params.get("limit") or (offset and offset not in checkpoints
-                                         and self.next_offset(src) is None):
-                # A shifted probe must never replace a normal publisher checkpoint,
-                # including a default-width request after the terminal page.
-                self.publisher_overlaps.add((src, offset, params.get("limit")))
-                return
-            elif offset and not full:
-                self.publisher_totals.setdefault(src, set()).add(offset+n)
-            checkpoints[offset] = n if full else None
+            self.cursor(src).observe(params, len(data["items"]), data.get("has_more"))
         elif params.get("start_date") == params.get("end_date") and params.get("limit"):
             self.overlaps.add((params.get("offset", 0), params["limit"]))
 
+    def cursor(self, src):
+        if src not in self._publishers:
+            self._publishers[src] = PublisherCursor()
+        return self._publishers[src]
+
     def next_offset(self, publisher):
-        steps = self.offsets.get(publisher, {})
-        pos = 0
-        while pos in steps:
-            if steps[pos] is None:
-                return None
-            if steps[pos] <= 0:
-                raise ArchiveError("出版方分页无进展")
-            pos += steps[pos]
-        return pos
+        cursor = self._publishers.get(publisher)
+        return cursor.next_offset if cursor else 0
+
+    def publisher_conflict(self):
+        return any(cursor.contradictory(self.publisher_rows[src])
+                   for src, cursor in self._publishers.items())
 
 
 def second_proof(c, directory, key, ts, *, check_index=False):
@@ -525,6 +563,8 @@ def tied_seconds(c, directory=None, key=None, *, since=None, until=None, index_v
                     check.update(raw_covered=count, raw_distinct=distinct,
                                  confirmed_duplicates=count-distinct)
                 check["unresolved"] = count != expected or found > distinct
+                if proof.publisher_conflict():
+                    check.update(unresolved=True, issue="出版方末页与同秒源本行数不一致")
             except (ArchiveError, KeyError, ValueError, TypeError, OverflowError, zlib.error):
                 check.update(unresolved=True, issue="同秒源本或索引核验失败")
         if minimum != expected:
