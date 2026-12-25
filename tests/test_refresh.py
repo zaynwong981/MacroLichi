@@ -294,7 +294,7 @@ class RefreshTests(unittest.TestCase):
         from scripts.evaluate_feed import measure
         read=Store(self.store.path.parent.parent,read_only=True)
         with self.assertRaises(sqlite3.OperationalError):
-            read.put("profile",{})
+            read.put("read-only-probe",{})
         before=self.store.report()["id"]
         with patch.object(read,"get",side_effect=AssertionError("unexpected personal data")), \
              patch.object(sources,"request",side_effect=AssertionError("unexpected network")):

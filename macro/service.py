@@ -28,7 +28,7 @@ class Service:
         self.job_lock = threading.Lock()
         self.job = {"status": "idle", "message": ""}
         if self.store.get("profile") is None:
-            self.store.put("profile", dict(portfolio.baseline(), selection_mode="general"))
+            self.store.seed_profile(dict(portfolio.baseline(), selection_mode="general"))
         if not self.store.event_count():
             self.store.upsert_events(governance.normalize_events(self.store, SEED))
         elif self.store.get("demo_mode"):
@@ -42,9 +42,12 @@ class Service:
         current = self.store.report()
         if not current:
             self.build(demo.CUTOFF, False, True)
-
-        elif current.get("rule_version") != core.RULE_VERSION:
-            self.build(current["cutoff"], False, "历史" in current["mode"])
+        elif (current.get("rule_version") != core.RULE_VERSION or
+              current.get("profile_version") != core.digest(portfolio.effective(self.store.get("profile")))):
+            # Recover split saves from older clients at their original evidence cutoff.
+            recovered = self.build(current["cutoff"], False, "历史" in current["mode"],
+                                   persist=False, housing_profile=housing.profile(self.store))
+            self.store.save_report(recovered)
 
     @staticmethod
     def display_report(report):
@@ -57,7 +60,8 @@ class Service:
 
     def state(self):
         demo_mode = self.store.get("demo_mode")
-        assets = portfolio.selected(self.store.get("profile"))
+        profile, report, history = self.store.workspace()
+        assets = portfolio.selected(profile)
         token = not demo_mode and bool(sources.secret("TUSHARE_TOKEN"))
         contact = not demo_mode and official.valid_contact(sources.secret("SEC_CONTACT"))
         try:
@@ -65,9 +69,9 @@ class Service:
         except (sqlite3.DatabaseError, corpus.ArchiveError):
             edition = {"error": "联播整理索引暂不可用"}
         return {
-            "profile": self.store.get("profile"),
-            "report": self.display_report(self.store.report()),
-            "history": self.store.report_summaries(),
+            "profile": profile,
+            "report": self.display_report(report),
+            "history": history,
             "watches": self.store.watches(),
             "feedback": self.store.feedbacks(),
             "sources": self.store.get("source_status", []),
@@ -111,6 +115,9 @@ class Service:
 
     def build(self, cutoff, use_llm=True, replay=False, profile=None, persist=True, housing_profile=None, provider=None):
         cutoff = core.dt(cutoff)
+        # Explicit inputs are what-if snapshots. Only save_profile/save_housing
+        # can publish them together with the matching user configuration.
+        activate = profile is None and housing_profile is None
         profile = portfolio.effective(profile if profile is not None else self.store.get("profile"))
         unique, candidate_stats = reading.ranked(self.store, profile, cutoff)
         selected = []
@@ -164,7 +171,7 @@ class Service:
         prior = self.store.report(key)
         if prior:
             if persist:
-                self.store.save_report(prior)
+                self.store.save_report(prior, activate=activate)
             return prior
         analyses = {}
         run = {"provider": None, "cost_estimate": None, "usage": None}
@@ -238,7 +245,7 @@ class Service:
             "housing": housing_snapshot,
         }
         if persist:
-            self.store.save_report(report)
+            return self.store.save_report(report, activate=activate)
         return report
 
     def start(self, request):
@@ -382,7 +389,7 @@ class Service:
         # The simplified form owns visible fields only. Never carry another
         # security's hidden mapping over when the user changes its ticker.
         body = copy.deepcopy(body)
-        refresh_report = body.pop('refresh_report', False)
+        body.pop('refresh_report', None)  # Legacy clients may omit or disable this flag.
         include_report = body.pop('include_report', False)
         if not isinstance(body.get('assets'),list) or (not body['assets'] and body.get('selection_mode') not in ['cash','general']):
             raise ValueError('请保留关注池，至少选择一只证券')
@@ -414,16 +421,13 @@ class Service:
                     "exposure_basis", "基于市场的初始研究假设，未经公司业务核验"
                 )
         profile = core.validate_assets(body)
-        # Construct first; a failed refresh must leave both saved objects intact.
-        report = None
-        if refresh_report:
-            current = self.store.report()
-            offline = self.store.get("demo_mode") == demo.MARKER
-            historical = bool(current and "历史" in current["mode"])
-            cutoff = demo.CUTOFF if offline else (current["cutoff"] if historical else core.now())
-            report = self.build(cutoff, use_llm=False, replay=offline or historical,
-                                profile=profile, persist=False)
-        self.store.save_profile_report(profile, report)
+        current = self.store.report()
+        offline = self.store.get("demo_mode") == demo.MARKER
+        historical = bool(current and "历史" in current["mode"])
+        cutoff = demo.CUTOFF if offline else (current["cutoff"] if historical else core.now())
+        report = self.build(cutoff, use_llm=False, replay=offline or historical, profile=profile,
+                            persist=False, housing_profile=housing.profile(self.store))
+        report = self.store.save_report(report, profile=profile)
         if include_report:
             return {"profile": profile, "report": self.display_report(report)}
         return profile
@@ -477,12 +481,7 @@ class Service:
             offline = self.store.get("demo_mode") == demo.MARKER
             report = self.build(demo.CUTOFF if offline else core.now(), False,
                                 replay=offline, persist=False, housing_profile=conf)
-            history=self.store.get('housing_profile_history',[])
-            history.append({'at':core.now(),'value':conf})
-            with self.store.connect() as c:
-                for key,value in [('housing_profile',conf),('housing_profile_history',history),('current_report_id',report['id'])]:
-                    c.execute('INSERT OR REPLACE INTO kv VALUES (?,?)',(key,json.dumps(value,ensure_ascii=False)))
-                c.execute('INSERT OR IGNORE INTO reports VALUES (?,?,?)',(report['id'],report['created_at'],json.dumps(report,ensure_ascii=False)))
+            report = self.store.save_report(report, housing_profile=conf)
             return {'profile':conf,'report':self.display_report(report)}
         finally:
             self.lock.release()

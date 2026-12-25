@@ -30,7 +30,6 @@ def fixture(workspace):
     assets.update(selection_mode="custom", selected_ids=["TSLA", "AAPL"])
     next(a for a in assets["assets"] if a["id"] == "TSLA").update(
         position="held", weight=32.17, holding=8123456, exposure_basis="私密备注")
-    svc.store.put("profile", assets)
     report = svc.store.report()
     profile = portfolio.effective(assets)
     first = core.sanitize_event(dict(
@@ -51,7 +50,7 @@ def fixture(workspace):
     events = [first, second, dict(first, id="fixture-conflict", title="来源分歧", status="conflict")]
     report.update(id="synthetic-current", mode="观察框架", profile=profile, cutoff=CUTOFF, events=events,
                   profile_version=core.digest(profile))
-    svc.store.save_report(report)
+    svc.store.save_report(report, profile=assets)
     return svc
 
 
@@ -176,12 +175,11 @@ class Research(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "不在本次列表"):
             self.desk.generate(dict(self.body, style="duan", web=True))
         profile = dict(self.s.store.get("profile"), selection_mode="custom", selected_ids=["300750.SZ"])
-        self.s.store.put("profile", profile)
         effective = portfolio.effective(profile)
         event = dict(self.first, title="宁德时代拟扩建储能产线", country="CN", quote="演练项目计划。")
         event["matches"] = feed.associations(event, effective["assets"])
         report = dict(self.report, id="only-a", profile=effective, events=[event], profile_version=core.digest(effective))
-        self.s.store.save_report(report)
+        self.s.store.save_report(report, profile=profile)
         body = dict(self.body, report_id=report["id"], asset_id="300750.SZ")
         ctx = self.desk.context(body)
         self.assertEqual([s["name"] for s in ctx["styles"]], ["邓晓峰","张磊","段永平","冯柳","李蓓","邱国鹭"])
@@ -320,7 +318,9 @@ class Research(unittest.TestCase):
             self.desk.generate(self.body)
         with patch.object(llm, "secret", return_value=""), self.assertRaisesRegex(ValueError, "未配置"):
             self.desk.generate(self.body)
-        self.s.store.put("profile", portfolio.baseline())
+        # Simulate a pre-upgrade workspace whose previous writer changed only the profile.
+        with self.s.store.connect() as db:
+            db.execute("UPDATE kv SET value=? WHERE key='profile'", (json.dumps(portfolio.baseline()),))
         with self.assertRaisesRegex(ValueError, "组合已更新"):
             self.desk.generate(self.body)
         self.network.assert_not_called()
@@ -532,11 +532,10 @@ class Research(unittest.TestCase):
     def test_unmatched_event_never_includes_the_hidden_asset_pool(self):
         for mode in ("general", "cash"):
             profile = dict(self.s.store.get("profile"), selection_mode=mode)
-            self.s.store.put("profile", profile)
             effective = portfolio.effective(profile)
             report = dict(self.report, profile=effective, profile_version=core.digest(effective),
                           id=mode, events=[dict(self.second, matches=[])])
-            self.s.store.save_report(report)
+            self.s.store.save_report(report, profile=profile)
             event = dict(self.body, report_id=mode, event_id=self.second["id"], asset_id="")
             cues = [s["thinking"][0] for s in self.desk.context(event)["styles"]]
             self.assertEqual(len(set(cues)), 6)

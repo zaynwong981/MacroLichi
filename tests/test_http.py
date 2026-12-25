@@ -304,6 +304,17 @@ class LocalHTTP(unittest.TestCase):
         self.assertEqual(self.service.store.report(original['id']), original)
         self.assertNotIn('include_report', saved['profile'])
 
+    def test_legacy_polling_and_full_state_use_the_same_snapshot(self):
+        for pointer in (None, "deleted"):
+            with self.service.store.connect() as db:
+                db.execute("DELETE FROM kv WHERE key='current_report_id'")
+                if pointer:
+                    db.execute("INSERT INTO kv VALUES ('current_report_id', ?)", (json.dumps(pointer),))
+            state = json.loads(self.fetch("/api/state")[1])
+            poll = json.loads(self.fetch("/api/current")[1])
+            self.assertTrue(state["report"]["id"])
+            self.assertEqual(poll["report_id"], state["report"]["id"])
+
     def test_job_poll_does_not_load_reports(self):
         from unittest.mock import patch
         current = self.service.store.get("current_report_id")

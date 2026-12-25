@@ -1016,7 +1016,7 @@ document.addEventListener("click", async (ev) => {
         b.textContent = '正在保存并刷新…';
         b.setAttribute('aria-busy', 'true');
         try {
-          const saved = await api("profile", { ...draft, simplified: true, refresh_report: true, include_report: true });
+          const saved = await api("profile", { ...draft, simplified: true, include_report: true });
           stateRequest++;
           state.profile = saved.profile;
           state.report = report = saved.report;

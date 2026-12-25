@@ -24,7 +24,7 @@ def prepare(root):
         return
     store = Store(root)
     store.put('demo_mode', MARKER)
-    store.put('profile', portfolio.baseline())
+    store.seed_profile(portfolio.baseline())
     events = []
     for i, (country, factor, name) in enumerate([
         ('CN', '中国利率', '利率发布'), ('CN', '中国需求', '需求指标'),

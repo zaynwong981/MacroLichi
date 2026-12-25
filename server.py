@@ -172,7 +172,7 @@ def handler_for(service, port):
             if url.path == "/api/current":
                 # A different tab may have finished a refresh. Do not load article
                 # bodies or run a source check just to compare report identifiers.
-                return self.send(200, {"report_id": service.store.get("current_report_id"),
+                return self.send(200, {"report_id": service.store.current_report_id(),
                                        "auto_refresh": service.store.get("auto_refresh", True)
                                        and not bool(service.store.get("demo_mode")),
                                        "job": dict(service.job)})

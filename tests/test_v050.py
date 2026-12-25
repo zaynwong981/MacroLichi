@@ -20,7 +20,7 @@ class Stability(unittest.TestCase):
         old = self.store.report()
         later = dict(old, id='later', created_at='2099-01-01T00:00:00+08:00')
         self.store.save_report(later)
-        self.store.save_profile_report(old['profile'], old)
+        self.store.save_report(old, profile=self.store.get('profile'))
         self.assertEqual(self.service.state()['report']['id'], old['id'])
         self.assertEqual(Service(self.tmp.name).store.report()['id'], old['id'])
         self.assertEqual(self.store.report(old['id']), old)

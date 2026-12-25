@@ -103,7 +103,7 @@ class Desk:
                 self.briefs.move_to_end(key)
                 if len(self.briefs) > 16:
                     self.briefs.popitem(last=False)
-        if self.store.get("current_report_id") != report["id"]:
+        if self.store.current_report_id() != report["id"]:
             raise ReportChanged("本期已更新，请重新打开时段研究。")
         return report, info, route
 

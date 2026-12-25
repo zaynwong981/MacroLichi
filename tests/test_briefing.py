@@ -192,7 +192,7 @@ class PeriodTests(unittest.TestCase):
         with patch("macro.investment.time.monotonic",return_value=10000):
             with self.assertRaises(ValueError):
                 self.desk.generate(q)
-        self.store.put("profile",portfolio.baseline())
+        self.service.save_profile(portfolio.baseline())
         with self.assertRaises(investment.ReportChanged):
             self.desk.generate(q)
         self.mock.assert_not_called()

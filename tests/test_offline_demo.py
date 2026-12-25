@@ -62,7 +62,7 @@ class OfflineDemoTests(unittest.TestCase):
             self.assertTrue(all(e['source_name']=='合成体验数据（非官方事实）' for e in calendar))
             self.assertTrue(all(e['fact_status']=='合成示例' for e in calendar))
             self.assertTrue(all(not value for value in state['credentials'].values()))
-            service.store.put('housing_profile', {'cities':['北京'], 'properties':[]})
+            service.save_housing({'cities':['北京'], 'properties':[]})
             demo.prepare(root)
             self.assertEqual(Service(root).store.get('housing_profile')['cities'], ['北京'])
 

@@ -2,8 +2,15 @@ import json
 import os
 from pathlib import Path
 from datetime import timedelta
-from . import database
+from . import core, database, portfolio
 from .core import UTC, now, digest, dt, price_version
+
+
+# Old workspaces have no pointer. Polling, full reads and the investor desk
+# must agree even then, and when the pointed-to row no longer exists.
+_ACTIVE_ID = """COALESCE(
+    (SELECT id FROM reports WHERE id=(SELECT json_extract(value,'$') FROM kv WHERE key='current_report_id')),
+    (SELECT id FROM reports ORDER BY created_at DESC,rowid DESC LIMIT 1))"""
 
 
 class Store:
@@ -52,7 +59,13 @@ class Store:
             r = c.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
         return json.loads(r["value"]) if r else default
 
+    def seed_profile(self, profile):
+        with self.connect() as c:
+            c.execute("INSERT OR IGNORE INTO kv VALUES ('profile',?)", (json.dumps(profile, ensure_ascii=False),))
+
     def put(self, key, value):
+        if key in {"profile", "housing_profile", "housing_profile_history", "current_report_id"}:
+            raise ValueError("请用 Service.save_profile、Service.save_housing 或 Store.save_report 同步保存本期报告")
         with self.connect() as c:
             c.execute(
                 "INSERT OR REPLACE INTO kv VALUES (?,?)",
@@ -167,37 +180,50 @@ class Store:
             )
         return all_
 
+    def current_report_id(self):
+        with self.connect() as c:
+            return c.execute("SELECT " + _ACTIVE_ID).fetchone()[0]
+
+    @staticmethod
+    def _report(c, identifier=None):
+        if identifier is None:
+            identifier = c.execute("SELECT " + _ACTIVE_ID).fetchone()[0]
+        row = c.execute("SELECT body FROM reports WHERE id=?", (identifier,)).fetchone()
+        return json.loads(row[0]) if row else None
+
     def report(self, id=None):
         with self.connect() as c:
-            r = (
-                c.execute("SELECT body FROM reports WHERE id=?", (id,)).fetchone()
-                if id
-                else c.execute(
-                    "SELECT body FROM reports WHERE id=(SELECT json_extract(value,'$') FROM kv WHERE key='current_report_id')"
-                ).fetchone() or c.execute(
-                    "SELECT body FROM reports ORDER BY created_at DESC,rowid DESC LIMIT 1"
-                ).fetchone()
-            )
-        return json.loads(r["body"]) if r else None
+            return self._report(c, id)
+
+    def workspace(self):
+        """A concurrent save cannot splice two revisions into the same state response."""
+        with self.connect() as c:
+            c.execute("BEGIN")
+            profile = json.loads(c.execute("SELECT value FROM kv WHERE key='profile'").fetchone()[0])
+            return profile, self._report(c), self._summaries(c)
 
     def event_count(self):
         with self.connect() as c:
             return c.execute("SELECT count(*) FROM events").fetchone()[0]
 
     def report_summaries(self):
-        # Extract only the small fields used by the history list.
         with self.connect() as c:
-            rows = c.execute("""
-                SELECT id,created_at,json_extract(body,'$.cutoff') AS cutoff,
-                       json_extract(body,'$.mode') AS mode,
-                       json_array_length(body,'$.events') AS event_count,
-                       json_extract(body,'$.profile.selection_mode') AS selection_mode,
-                       (SELECT json_group_array(json_extract(a.value,'$.name'))
-                        FROM json_each(reports.body,'$.profile.assets') a) AS asset_names
-                FROM reports WHERE id NOT IN (
-                  SELECT id FROM auto_reports WHERE rowid NOT IN (SELECT max(rowid) FROM auto_reports GROUP BY day)
-                ) ORDER BY created_at DESC,rowid DESC LIMIT 60
-            """).fetchall()
+            return self._summaries(c)
+
+    @staticmethod
+    def _summaries(c):
+        # Extract only the small fields used by the history list.
+        rows = c.execute("""
+            SELECT id,created_at,json_extract(body,'$.cutoff') AS cutoff,
+                   json_extract(body,'$.mode') AS mode,
+                   json_array_length(body,'$.events') AS event_count,
+                   json_extract(body,'$.profile.selection_mode') AS selection_mode,
+                   (SELECT json_group_array(json_extract(a.value,'$.name'))
+                    FROM json_each(reports.body,'$.profile.assets') a) AS asset_names
+            FROM reports WHERE id NOT IN (
+              SELECT id FROM auto_reports WHERE rowid NOT IN (SELECT max(rowid) FROM auto_reports GROUP BY day)
+            ) ORDER BY created_at DESC,rowid DESC LIMIT 60
+        """).fetchall()
         return [dict(r, asset_names=json.loads(r['asset_names'])) for r in rows]
 
     def reports(self):
@@ -207,29 +233,45 @@ class Store:
             ).fetchall()
         return [json.loads(r["body"]) for r in rows]
 
-    def save_report(self, r, activate=True, automatic=False):
+    def save_report(self, r, activate=True, automatic=False, *, profile=None, housing_profile=None):
+        """Publish one immutable report and its optional configuration in one transaction."""
+        if not activate and (profile is not None or housing_profile is not None):
+            raise ValueError("历史回放不能修改当前组合")
         with self.connect() as c:
-            c.execute(
+            c.execute("BEGIN IMMEDIATE")
+            inserted = c.execute(
                 "INSERT OR IGNORE INTO reports VALUES (?,?,?)",
                 (r["id"], r["created_at"], json.dumps(r, ensure_ascii=False)),
             )
+            # A reused id refers to the previously saved contents, never a caller's replacement.
+            if not inserted.rowcount:
+                r = self._report(c, r["id"])
             if automatic:
                 from .core import CN
                 day = dt(r["cutoff"]).astimezone(CN).date().isoformat()
                 c.execute("INSERT OR IGNORE INTO auto_reports VALUES (?,?)", (r["id"], day))
-            if activate:
-                c.execute("INSERT OR REPLACE INTO kv VALUES ('current_report_id',?)", (json.dumps(r['id']),))
+            if not activate:
+                return r
 
-    def save_profile_report(self, profile, report=None):
-        """Commit the selected portfolio and its report as one local transaction."""
-        with self.connect() as c:
-            for key in ("profile:" + digest(profile), "profile"):
-                c.execute("INSERT OR REPLACE INTO kv VALUES (?,?)",
-                          (key, json.dumps(profile, ensure_ascii=False)))
-            if report is not None:
-                c.execute("INSERT OR IGNORE INTO reports VALUES (?,?,?)",
-                          (report["id"], report["created_at"], json.dumps(report, ensure_ascii=False)))
-                c.execute("INSERT OR REPLACE INTO kv VALUES ('current_report_id',?)", (json.dumps(report['id']),))
+            def read(key, default=None):
+                row = c.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+                return json.loads(row[0]) if row else default
+
+            active = portfolio.effective(profile if profile is not None else read("profile"))
+            if r["profile"] != active or r["profile_version"] != digest(active):
+                raise ValueError("报告与当前组合不一致，请重新生成本期报告")
+            changes = {"current_report_id": r["id"]}
+            if profile is not None:
+                changes.update({"profile": profile, "profile:" + digest(profile): profile})
+            if housing_profile is not None:
+                if r["housing"]["profile"] != housing_profile:
+                    raise ValueError("报告与房产组合不一致，请重新生成本期报告")
+                history = read("housing_profile_history", [])
+                history.append({"at": core.now(), "value": housing_profile})
+                changes.update(housing_profile=housing_profile, housing_profile_history=history)
+            c.executemany("INSERT OR REPLACE INTO kv VALUES (?,?)",
+                          [(k, json.dumps(v, ensure_ascii=False)) for k, v in changes.items()])
+            return r
 
     def watches(self):
         with self.connect() as c:
